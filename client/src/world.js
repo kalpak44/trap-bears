@@ -78,10 +78,7 @@ export class World {
     const wallMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, WALL_H, 1), [sides, sides, top, sides, sides, sides], walls.length);
     const m = new THREE.Matrix4();
     const c = new THREE.Color();
-    this.wallIndex = new Map();
-    this.trimmed = new Set();
     walls.forEach(([x, y], i) => {
-      this.wallIndex.set(`${x},${y}`, i);
       m.makeTranslation(x + 0.5, WALL_H / 2, y + 0.5);
       wallMesh.setMatrixAt(i, m);
       const mid = maze.q - 1;
@@ -1135,7 +1132,7 @@ export class World {
     let target = focus?.cur
       ? new THREE.Vector3(focus.cur.x, CAM_LOOK_Y, focus.cur.y)
       : new THREE.Vector3(this.maze.size / 2, 0, this.maze.size / 2);
-    let offset = focus?.cur ? this.chaseOffset() : new THREE.Vector3(0, 22, 8);
+    let offset = focus?.cur ? this.chaseOffset(focus.cur) : new THREE.Vector3(0, 22, 8);
     if (c?.scene === 'gates') {
       target = new THREE.Vector3(this.maze.size / 2, 0, this.maze.size / 2);
       offset = new THREE.Vector3(0, 22, 8);
@@ -1154,39 +1151,9 @@ export class World {
     }
     if (focus?.cur) this.torch.position.set(focus.cur.x, 1.4, focus.cur.y);
 
-    this.trimHedges(c ? null : focus?.cur);
     this.renderer.render(this.scene, this.camera);
     this.renderPip(state, myId, c);
     this.updateTags(now);
-  }
-
-  // Hedges between the camera and the bear sink to a stub, so the bear is never hidden.
-  trimHedges(at) {
-    const want = new Set();
-    if (at) {
-      const cx = this.camera.position.x;
-      const cz = this.camera.position.z;
-      for (let k = 0.15; k < 0.95; k += 0.08) {
-        const x = Math.floor(cx + (at.x - cx) * k);
-        const y = Math.floor(cz + (at.y - cz) * k);
-        for (const key of [`${x},${y}`, `${x + 1},${y}`, `${x},${y + 1}`, `${x - 1},${y}`, `${x},${y - 1}`]) {
-          if (this.wallIndex.has(key) && Math.hypot(Number(key.split(',')[0]) + 0.5 - at.x, Number(key.split(',')[1]) + 0.5 - at.y) > 0.7)
-            want.add(key);
-        }
-      }
-    }
-    if (want.size === this.trimmed.size && [...want].every((k) => this.trimmed.has(k))) return;
-    const m = new THREE.Matrix4();
-    const set = (key, low) => {
-      const [x, y] = key.split(',').map(Number);
-      const h = low ? 0.12 : WALL_H;
-      m.makeScale(1, h / WALL_H, 1).setPosition(x + 0.5, h / 2, y + 0.5);
-      this.wallMesh.setMatrixAt(this.wallIndex.get(key), m);
-    };
-    for (const k of this.trimmed) if (!want.has(k)) set(k, false);
-    for (const k of want) if (!this.trimmed.has(k)) set(k, true);
-    this.trimmed = want;
-    this.wallMesh.instanceMatrix.needsUpdate = true;
   }
 
   // The rival window: a second, higher chase camera on another bear, drawn into a corner.
@@ -1257,8 +1224,37 @@ export class World {
     return true;
   }
 
-  chaseOffset() {
-    return new THREE.Vector3(-Math.cos(this.camYaw) * CAM_DIST, CAM_HEIGHT - CAM_LOOK_Y, -Math.sin(this.camYaw) * CAM_DIST);
+  // Walls never move: when one would hide the bear, the camera comes closer and higher
+  // instead, until it looks down into the room from above.
+  chaseOffset(at) {
+    const bx = -Math.cos(this.camYaw);
+    const by = -Math.sin(this.camYaw);
+    let d = CAM_DIST;
+    for (; d > 0.15; d -= 0.1) {
+      const h = CAM_HEIGHT + (CAM_DIST - d) * 0.9;
+      if (!this.wallBetween(at.x + bx * d, h, at.y + by * d, at)) break;
+    }
+    // Ease the distance so the camera glides in and out rather than jumping.
+    this.camDist = this.camDist === undefined ? d : this.camDist + (d - this.camDist) * 0.2;
+    const hh = CAM_HEIGHT + (CAM_DIST - this.camDist) * 0.9;
+    return new THREE.Vector3(bx * this.camDist, hh - CAM_LOOK_Y, by * this.camDist);
+  }
+
+  // Whether the camera point is unusable: hanging over a wall, whose top would fill the
+  // screen, or with a wall on the sight line to the bear's feet or head.
+  wallBetween(cx, cy, cz, at) {
+    if (tileAt(this.maze, Math.floor(cx), Math.floor(cz)) === TILE.WALL) return true;
+    for (const target of [0.08, 0.55]) {
+      for (let i = 1; i < 24; i++) {
+        const k = i / 24;
+        const y = cy + (target - cy) * k;
+        if (y > WALL_H + 0.05) continue;
+        const x = cx + (at.x - cx) * k;
+        const z = cz + (at.y - cz) * k;
+        if (tileAt(this.maze, Math.floor(x), Math.floor(z)) === TILE.WALL) return true;
+      }
+    }
+    return false;
   }
 
   updateTags(now) {
