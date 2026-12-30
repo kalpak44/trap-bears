@@ -14,6 +14,8 @@ export const LINES = {
   ko: ['Хр-р-р… Я посплю…', 'Всё, я устал…'],
   decoy: ['Фух!', 'Просто листики…'],
   wave: ['Хе-хе!', 'Приве-е-ет!'],
+  // Said in fights by the client itself; listed here so their voice clips get generated.
+  fight: ['Ой!', 'Ай-ай-ай!', 'Нечестно!', 'Получай!', 'Вот тебе!', 'Мимо!', 'Не попал!', 'Ну давай!', 'Скучно-о-о…', 'Я чемпион!'],
 };
 
 // "игрока {o}" keeps the name in the nominative, so no name ever needs declining.

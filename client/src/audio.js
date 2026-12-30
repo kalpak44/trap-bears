@@ -193,6 +193,18 @@ const SFX = {
     noise(c, o, { dur: 0.8, freq: 800, sweep: 3000, vol: 0.25 });
     tone(c, o, { type: 'triangle', from: 880, dur: 0.1, vol: 0.15, delay: 0.85 });
   },
+  squeak: (c, o) => {
+    tone(c, o, { type: 'sine', from: 900, to: 1500, dur: 0.08, vol: 0.3 });
+    tone(c, o, { type: 'sine', from: 1500, to: 800, dur: 0.12, vol: 0.25, delay: 0.08 });
+  },
+  honk: (c, o) => {
+    tone(c, o, { type: 'sawtooth', from: 330, to: 310, dur: 0.18, vol: 0.2 });
+    tone(c, o, { type: 'sawtooth', from: 440, to: 415, dur: 0.18, vol: 0.12 });
+  },
+  slap: (c, o) => {
+    noise(c, o, { dur: 0.25, freq: 900, sweep: 300, vol: 0.45, q: 0.5 });
+    tone(c, o, { type: 'sine', from: 200, to: 90, dur: 0.2, vol: 0.2 });
+  },
   phew: (c, o) => tone(c, o, { type: 'sine', from: 600, to: 300, dur: 0.3, vol: 0.2 }),
   nope: (c, o) => tone(c, o, { type: 'square', from: 200, to: 150, dur: 0.18, vol: 0.15 }),
 };

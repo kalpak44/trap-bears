@@ -49,6 +49,7 @@ const world = new World(renderer);
 const fightScene = new FightScene(renderer);
 const controls = new Controls();
 const audio = new Audio();
+fightScene.onSay = (text) => audio.voice(text);
 
 let token = localStorageGet('token');
 if (!token) {
@@ -132,7 +133,7 @@ function thumbnail(look, slot) {
 function show(screen) {
   app.screen = screen;
   for (const id of ['home', 'lobby', 'hud', 'over', 'fight']) $(id).classList.toggle('hidden', !visibleOn(id, screen));
-  document.body.classList.toggle('in-fight', screen === 'game' && Boolean(app.fight));
+  document.body.classList.toggle('in-fight', screen === 'game' && inFight());
   for (const name of ['home', 'lobby', 'game', 'over']) document.body.classList.toggle(`on-${name}`, screen === name);
 }
 
@@ -140,7 +141,7 @@ function visibleOn(id, screen) {
   if (id === 'home') return screen === 'home';
   if (id === 'lobby') return screen === 'lobby';
   if (id === 'hud') return screen === 'game';
-  if (id === 'fight') return screen === 'game' && Boolean(app.fight);
+  if (id === 'fight') return screen === 'game' && inFight();
   if (id === 'over') return screen === 'over';
   return false;
 }
@@ -548,7 +549,10 @@ function onEvent(e) {
       break;
     case 'hit':
       fightScene.onEvent(e, app.me);
-      if (e.by === app.me || e.to === app.me) audio.sfx(e.crit ? 'crit' : 'bonk');
+      if (e.by === app.me || e.to === app.me) {
+        audio.sfx(e.club ? 'slap' : e.crit ? 'crit' : ['bonk', 'squeak', 'honk', 'bonk'][Math.floor(Math.random() * 4)]);
+        if (e.crit) audio.sfx('honk');
+      }
       break;
     case 'blocked':
       fightScene.onEvent(e, app.me);
@@ -561,6 +565,10 @@ function onEvent(e) {
       if (e.id === app.me) audio.sfx('whiff');
       break;
     case 'fightEnd':
+      if (e.a === app.me || e.b === app.me) {
+        fightScene.outro(!e.loser ? 'draw' : e.loser === app.me ? 'lose' : 'win');
+        app.outroUntil = performance.now() + 1600;
+      }
       if ((e.a === app.me || e.b === app.me) && e.loser) {
         const lost = e.loser === app.me;
         const part = e.stole ? ` ${ITEMS[e.stole].icon} ${lost ? 'отобрали!' : 'теперь твой!'}` : '';
@@ -701,7 +709,7 @@ function frame(now) {
         gd: controls.guard,
       });
     }
-    if (app.fight && !world.cutscene) {
+    if (inFight() && !world.cutscene) {
       fightScene.update(now, dt, app.fight, app.me, s.players);
     } else {
       const winner = s?.phase === PHASE.OVER ? s.winner : null;
@@ -730,6 +738,11 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+
+// The duel stays on screen a moment after it ends, for the winner's dance.
+function inFight() {
+  return Boolean(app.fight) || performance.now() < (app.outroUntil ?? 0);
+}
 
 // In the maze the stick is camera-relative. In a fight it is left/right on screen, flipped
 // for the bear the server places on the right, so pushing right always walks right.

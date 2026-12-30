@@ -1083,3 +1083,48 @@ body.cine .pip {
 body.in-fight .room-label {
   display: none;
 }
+
+.pow.say {
+  font-size: 16px;
+  color: var(--ink);
+  -webkit-text-stroke: 0;
+  background: var(--white);
+  border: 3px solid var(--ink);
+  border-radius: 14px;
+  padding: 2px 10px;
+  white-space: nowrap;
+  animation: sayfloat 1.2s ease-out forwards;
+}
+@keyframes sayfloat {
+  0% {
+    transform: translate(-50%, -50%) scale(0.3);
+  }
+  15% {
+    transform: translate(-50%, -60%) scale(1.1);
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-50%, -90%) scale(1);
+    opacity: 0;
+  }
+}
+.f-flash {
+  position: absolute;
+  inset: 0;
+  background: #ffffff;
+  opacity: 0;
+  pointer-events: none;
+}
+.f-flash.on {
+  animation: flash 0.35s ease-out;
+}
+@keyframes flash {
+  0% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+  }
+}

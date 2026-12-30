@@ -315,6 +315,8 @@ export function animateBear(bear, t, speed, mode = 'walk') {
   u.body.rotation.z = 0;
   u.body.rotation.x = 0;
   u.head.rotation.z = 0;
+  u.head.rotation.y = 0;
+  for (const limb of [...u.arms, ...u.legs]) limb.scale.set(1, 1, 1);
   if (u.propeller) u.propeller.rotation.y = t * (6 + speed * 20);
   if (u.cape) u.cape.rotation.x = 0.15 + speed * 0.6 + Math.sin(t * 9) * 0.08;
 
@@ -335,9 +337,12 @@ export function animateBear(bear, t, speed, mode = 'walk') {
     u.arms[1].rotation.x = -2.2;
   } else if (mode === 'punch') {
     u.arms[1].rotation.x = -1.57;
+    // The paw swells like a boxing glove for the length of the punch.
+    u.arms[1].scale.set(1.7, 1.35, 1.7);
     u.body.rotation.z = 0;
   } else if (mode === 'kick') {
     u.legs[1].rotation.x = -1.5;
+    u.legs[1].scale.set(1.2, 1.8, 1.2);
     u.legs[0].rotation.x = 0.2;
     u.body.rotation.x = -0.25;
     u.arms[0].rotation.z = -0.8;
@@ -345,6 +350,7 @@ export function animateBear(bear, t, speed, mode = 'walk') {
   } else if (mode === 'airkick') {
     u.legs[0].rotation.x = -1.3;
     u.legs[1].rotation.x = -1.6;
+    u.legs[1].scale.set(1.2, 1.7, 1.2);
     u.body.rotation.x = -0.45;
     u.arms[0].rotation.z = -1.6;
     u.arms[1].rotation.z = 1.6;
@@ -359,6 +365,25 @@ export function animateBear(bear, t, speed, mode = 'walk') {
     u.head.rotation.z = Math.sin(t * 25) * 0.2;
     u.arms[0].rotation.z = -1.0;
     u.arms[1].rotation.z = 1.0;
+  } else if (mode === 'flex') {
+    u.arms[0].rotation.z = -1.6;
+    u.arms[1].rotation.z = 1.6;
+    u.arms[0].rotation.x = -0.9 + Math.sin(t * 8) * 0.25;
+    u.arms[1].rotation.x = -0.9 - Math.sin(t * 8) * 0.25;
+    u.body.position.y = Math.abs(Math.sin(t * 4)) * 0.06;
+  } else if (mode === 'wave') {
+    u.arms[1].rotation.z = 2.6 + Math.sin(t * 14) * 0.4;
+    u.head.rotation.z = Math.sin(t * 7) * 0.15;
+  } else if (mode === 'scratch') {
+    u.arms[0].rotation.x = -0.6;
+    u.arms[0].rotation.z = 0.5 + Math.sin(t * 18) * 0.2;
+    u.head.rotation.z = 0.25;
+    u.body.rotation.z = Math.sin(t * 3) * 0.05;
+  } else if (mode === 'dizzy') {
+    u.head.rotation.y = Math.sin(t * 9) * 0.6;
+    u.body.rotation.z = Math.sin(t * 5) * 0.25;
+    u.arms[0].rotation.z = -0.9 + Math.sin(t * 6) * 0.4;
+    u.arms[1].rotation.z = 0.9 + Math.cos(t * 6) * 0.4;
   } else if (mode === 'peek') {
     u.arms[0].rotation.x = -2.6;
     u.arms[1].rotation.x = -2.6;
