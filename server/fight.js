@@ -16,6 +16,7 @@ export function createFight(id, a, b, g) {
     block: false,
     act: null,
     buffer: null,
+    chain: [],
     stunUntil: 0,
     dealt: 0,
   });
@@ -50,10 +51,13 @@ export function stepFight(fight, players, presses, g, dt, rand) {
     if (press.kick) f.buffer = { kind: 'kick', at: g };
     else if (press.punch) f.buffer = { kind: 'punch', at: g };
     if (f.act && g - f.act.t0 >= totalMs(f.act.kind)) f.act = null;
+    if (f.act?.kind === 'flop' && grounded && g - f.act.t0 > FIGHT.moves.flop.startup + 120) f.act = null;
     if (f.buffer && g - f.buffer.at > FIGHT.bufferMs) f.buffer = null;
     if (g >= f.stunUntil && !f.act && !f.block && f.buffer) {
-      const kind = f.buffer.kind === 'kick' && !grounded ? 'airkick' : f.buffer.kind;
+      const kind = chooseMove(f, input, grounded, g);
       f.act = { kind, t0: g, hit: false };
+      if (kind === 'tackle') f.vx = f.facing * FIGHT.tackleSpeed;
+      if (kind === 'flop') f.vy = -FIGHT.flopSpeed;
       f.buffer = null;
     }
 
@@ -91,7 +95,7 @@ export function stepFight(fight, players, presses, g, dt, rand) {
     if (reach < 0 || reach > m.range) continue;
     // Punches fly over a crouching bear; ground kicks pass under one in the air.
     if (f.act.kind === 'punch' && t.crouch) continue;
-    if (f.act.kind === 'kick' && t.y > FIGHT.airDodge) continue;
+    if ((f.act.kind === 'kick' || f.act.kind === 'tackle') && t.y > FIGHT.airDodge) continue;
     f.act.hit = true;
     if (t.block) {
       t.vx = f.facing * FIGHT.blockPush;
@@ -101,11 +105,40 @@ export function stepFight(fight, players, presses, g, dt, rand) {
     }
     const crit = rand() < FIGHT.critChance;
     t.vx = f.facing * m.knockback * (crit ? 1.6 : 1);
+    if (m.launch) t.vy = m.launch;
     t.stunUntil = g + m.hitstun;
     t.act = null;
-    out.push({ kind: 'hit', by: me, to: foe, move: f.act.kind, base: m.damage, crit });
+    t.chain = [];
+    // Three punches landed in a row make the third a flurry.
+    f.chain = f.chain.filter((c) => g - c.at <= FIGHT.comboWindowMs);
+    const flurry = f.act.kind === 'punch' && f.chain.length >= 2 && f.chain.slice(-2).every((c) => c.kind === 'punch');
+    f.chain.push({ kind: f.act.kind, at: g });
+    const combo = COMBO_NAMES[f.act.kind] ?? (flurry ? 'Лапки-тарахтелки' : null);
+    if (flurry) f.chain = [];
+    const base = m.damage + (flurry ? FIGHT.flurryBonus : 0);
+    out.push({ kind: 'hit', by: me, to: foe, move: f.act.kind, base, crit, combo });
   }
   return out;
+}
+
+const COMBO_NAMES = { uppercut: 'Апперкот', flop: 'Плюх', tackle: 'Таран', whirl: 'Медвежий вихрь' };
+
+// Which move a press becomes depends on what the bear is doing when it fires.
+function chooseMove(f, input, grounded, g) {
+  const press = f.buffer.kind;
+  if (press === 'punch') {
+    if (!grounded) return 'flop';
+    if (input.my > FIGHT.stickThreshold) return 'uppercut';
+    return 'punch';
+  }
+  if (!grounded) return 'airkick';
+  const recent = f.chain.filter((c) => g - c.at <= FIGHT.comboWindowMs);
+  if (recent.length >= 2 && recent.slice(-2).every((c) => c.kind === 'punch')) {
+    f.chain = [];
+    return 'whirl';
+  }
+  if (Math.abs(input.mx) > 0.7 && Math.sign(input.mx) === f.facing) return 'tackle';
+  return 'kick';
 }
 
 function totalMs(kind) {

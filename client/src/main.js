@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { PHASE, PLAYER, PICKUP, TRAP, TICK_MS, TILE, FURNITURE_RULES } from '../../shared/constants.js';
 import { generateMaze, roomAt, THEMES } from '../../shared/maze.js';
 import { move } from '../../shared/physics.js';
-import { ITEMS, KIT } from '../../shared/items.js';
+import { ITEMS, KEYS_NEEDED } from '../../shared/items.js';
 import { LOOK_OPTIONS, LOOK_SLOTS, randomLook } from '../../shared/looks.js';
 import { buildBear, animateBear, mat } from './bear.js';
 import { World } from './world.js';
@@ -15,7 +15,7 @@ import * as fullscreen from './fullscreen.js';
 
 const $ = (id) => document.getElementById(id);
 
-const PHASE_NAMES = { gather: 'Собирай вещи!', hunt: 'Ставь ловушки!', escape: 'Беги к выходу!' };
+const PHASE_NAMES = { gather: 'Собирай вещи!', hunt: 'Ищи 4 ключа!', escape: 'Беги к выходу!' };
 const TABS = [
   { slot: 'fur', label: 'Мех', icon: '🐻' },
   { slot: 'hat', label: 'Шапка', icon: '🎩' },
@@ -25,6 +25,7 @@ const TABS = [
 ];
 const REASONS = { last: 'Остался последним!', exit: 'Первым добежал до выхода!', time: 'Был ближе всех к выходу!' };
 const SCENE_SFX = {
+  shocker: 'zap',
   pit: 'fall',
   banana: 'slip',
   honey: 'buzz',
@@ -50,6 +51,10 @@ const fightScene = new FightScene(renderer);
 const controls = new Controls();
 const audio = new Audio();
 fightScene.onSay = (text) => audio.voice(text);
+fightScene.onCombo = () => {
+  audio.sfx('crit');
+  audio.sfx('honk');
+};
 
 let token = localStorageGet('token');
 if (!token) {
@@ -511,14 +516,20 @@ function onEvent(e) {
       if (e.found.length) {
         audio.sfx('pickup');
         toast(`Нашёл: ${e.found.map((t) => ITEMS[t].icon).join(' ')}`);
-      } else if (e.foreignOnly) {
-        toast('Здесь только части набора для чужих мишек');
       } else {
         toast('Пусто… 🕸️');
       }
       break;
     case 'needkit':
-      toast(`Выход пустит только с ${KIT.map((k) => ITEMS[k].icon).join(' ')} — ищи в чужих зонах!`, 2500);
+      toast(`Выход пустит только с ${KEYS_NEEDED} ключами 🔑`, 2500);
+      break;
+    case 'key':
+      if (e.id === app.me) {
+        audio.sfx('pickup');
+        toast(`🔑 Ключ! ${e.keys}/${KEYS_NEEDED}`, 1800);
+      } else if (e.keys >= KEYS_NEEDED - 1) {
+        toast(`Осторожно: у мишки ${name(e.id)} уже ${e.keys} 🔑!`, 2200);
+      }
       break;
     case 'pickup':
       if (e.id === app.me) {
@@ -626,13 +637,11 @@ function updateHud(s, me) {
       inv.appendChild(d);
     });
   }
-  const kitSig = (me.kit ?? []).join();
-  const kitBox = $('kit');
-  if (kitBox.dataset.sig !== kitSig || !kitBox.children.length) {
-    kitBox.dataset.sig = kitSig;
-    kitBox.innerHTML = KIT.map(
-      (k) => `<span class="${me.kit?.includes(k) ? 'got' : ''}" title="${ITEMS[k].label}">${ITEMS[k].icon}</span>`,
-    ).join('');
+  const keySig = String(me.keys ?? 0);
+  const keyBox = $('kit');
+  if (keyBox.dataset.sig !== keySig || !keyBox.children.length) {
+    keyBox.dataset.sig = keySig;
+    keyBox.innerHTML = Array.from({ length: KEYS_NEEDED }, (_, i) => `<span class="${i < (me.keys ?? 0) ? 'got' : ''}">🔑</span>`).join('');
   }
   const held = s.inv[s.sel];
   const nearPiece =

@@ -193,6 +193,11 @@ const SFX = {
     noise(c, o, { dur: 0.8, freq: 800, sweep: 3000, vol: 0.25 });
     tone(c, o, { type: 'triangle', from: 880, dur: 0.1, vol: 0.15, delay: 0.85 });
   },
+  zap: (c, o) => {
+    for (let i = 0; i < 6; i++) tone(c, o, { type: 'square', from: 1800 - i * 150, to: 200, dur: 0.07, vol: 0.18, delay: i * 0.07 });
+    noise(c, o, { dur: 0.5, freq: 3000, vol: 0.2, q: 2 });
+  },
+  place_shocker: (c, o) => tone(c, o, { type: 'square', from: 300, to: 1600, dur: 0.25, vol: 0.12 }),
   squeak: (c, o) => {
     tone(c, o, { type: 'sine', from: 900, to: 1500, dur: 0.08, vol: 0.3 });
     tone(c, o, { type: 'sine', from: 1500, to: 800, dur: 0.12, vol: 0.25, delay: 0.08 });

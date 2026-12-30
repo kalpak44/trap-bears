@@ -365,6 +365,22 @@ export function animateBear(bear, t, speed, mode = 'walk') {
     u.head.rotation.z = Math.sin(t * 25) * 0.2;
     u.arms[0].rotation.z = -1.0;
     u.arms[1].rotation.z = 1.0;
+  } else if (mode === 'uppercut') {
+    u.arms[1].rotation.x = -3;
+    u.arms[1].scale.set(1.7, 1.35, 1.7);
+    u.body.position.y = 0.15;
+    u.body.rotation.x = -0.3;
+  } else if (mode === 'flop') {
+    u.arms[0].rotation.z = -2.4;
+    u.arms[1].rotation.z = 2.4;
+    u.legs[0].rotation.x = 0.8;
+    u.legs[1].rotation.x = 0.8;
+  } else if (mode === 'tackle') {
+    u.body.rotation.x = 0.6;
+    u.arms[0].rotation.x = -1.2;
+    u.arms[1].rotation.x = -1.2;
+    u.legs[0].rotation.x = Math.sin(t * 30) * 0.8;
+    u.legs[1].rotation.x = -Math.sin(t * 30) * 0.8;
   } else if (mode === 'flex') {
     u.arms[0].rotation.z = -1.6;
     u.arms[1].rotation.z = 1.6;

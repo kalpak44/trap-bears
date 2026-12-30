@@ -249,7 +249,27 @@ function shoe(color, high) {
   return g;
 }
 
+function shockerModel() {
+  const g = new THREE.Group();
+  mesh(B(0.16, 0.26, 0.1), '#2b2b3a', 0, 0.05, 0, g);
+  mesh(B(0.04, 0.08, 0.04), '#cfd8e0', -0.04, 0.22, 0, g);
+  mesh(B(0.04, 0.08, 0.04), '#cfd8e0', 0.04, 0.22, 0, g);
+  mesh(B(0.1, 0.06, 0.11), '#ffd23f', 0, 0.04, 0, g, { emissive: '#665500' });
+  return g;
+}
+
+function gloves() {
+  const g = new THREE.Group();
+  for (const s of [-1, 1]) {
+    mesh(B(0.12, 0.16, 0.06), '#ffcc22', s * 0.08, 0, 0, g);
+    mesh(B(0.04, 0.08, 0.05), '#ffcc22', s * 0.08 + s * 0.07, 0.03, 0, g);
+  }
+  return g;
+}
+
 const ITEM_BUILDERS = {
+  shocker: shockerModel,
+  gloves,
   key: keyModel,
   map: mapModel,
   lantern: lanternModel,
@@ -304,6 +324,9 @@ export function buildTrap(t, zoneColor) {
     case 'net':
       model = new THREE.Group();
       model.add(netCoil());
+      break;
+    case 'shocker':
+      model = shockerModel();
       break;
     case 'swatter':
       model = swatter(0.8);

@@ -31,8 +31,9 @@ export const PHASE = {
 export const PHASE_MS = {
   countdown: 3500,
   gather: 75_000,
-  hunt: 150_000,
-  escape: 90_000,
+  hunt: 210_000,
+  // Once a bear has all four keys, at least this long remains to reach the exit.
+  escape: 60_000,
 };
 
 // Long enough to clear one tile at running speed, too short to clear a row of patches.
@@ -54,6 +55,7 @@ export const TRAP = {
   net: { damage: 0, holdMs: 4_000 },
   swatter: { damage: 15, holdMs: 2_000 },
   magnet: { damage: 0, slowMs: 8_000, slowFactor: 0.55 },
+  shocker: { damage: 12, holdMs: 2_500 },
   // Eliminates outright; a helmet is destroyed instead and the bear lands back at spawn.
   vacuum: { damage: 0 },
 };
@@ -91,7 +93,16 @@ export const FIGHT = {
     punch: { startup: 110, active: 100, recovery: 190, range: 1.0, damage: 5, hitstun: 320, knockback: 2.5 },
     kick: { startup: 210, active: 120, recovery: 330, range: 1.3, damage: 8, hitstun: 430, knockback: 3.5 },
     airkick: { startup: 90, active: 260, recovery: 120, range: 1.2, damage: 9, hitstun: 450, knockback: 4 },
+    // Combos: ↓+A, A in the air, B while running at the foe, and A A B after two landed punches.
+    uppercut: { startup: 120, active: 120, recovery: 300, range: 1.0, damage: 9, hitstun: 600, knockback: 1.5, launch: 7 },
+    flop: { startup: 60, active: 600, recovery: 250, range: 1.1, damage: 10, hitstun: 650, knockback: 2.5 },
+    tackle: { startup: 80, active: 300, recovery: 300, range: 1.0, damage: 7, hitstun: 450, knockback: 4.5 },
+    whirl: { startup: 150, active: 300, recovery: 350, range: 1.4, damage: 14, hitstun: 700, knockback: 6, launch: 4 },
   },
+  comboWindowMs: 1_200,
+  flurryBonus: 5,
+  tackleSpeed: 6,
+  flopSpeed: 10,
   // Both bears are pushed apart and cannot fight again for this long.
   immunityMs: 3_500,
   loserStunMs: 2_000,

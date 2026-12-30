@@ -4,7 +4,7 @@ import { tileAt, roomAt, mirror } from '../../shared/maze.js';
 import { ZONE_COLORS } from '../../shared/looks.js';
 import { buildBear, animateBear } from './bear.js';
 import { buildItem, buildTrap, buildFurniture, buildDecor, stars, bees, dustCloud, netCage, swatter, vacuum } from './props.js';
-import { ITEMS, FURNITURE } from '../../shared/items.js';
+import { FURNITURE } from '../../shared/items.js';
 import { FURNITURE_RULES } from '../../shared/constants.js';
 
 const BEAR_SCALE = 0.42;
@@ -359,8 +359,7 @@ export class World {
       p.target = { x: s.x, y: s.y };
       if (!p.cur) p.cur = { x: s.x, y: s.y };
       if (s.id !== myId || s.state !== 'free') p.dir = s.dir;
-      const kit = (s.kit ?? []).map((k) => ITEMS[k].icon).join('');
-      const label = kit ? `${p.r.name} ${kit}` : p.r.name;
+      const label = s.keys ? `${p.r.name} 🔑${s.keys}` : p.r.name;
       if (p.tag.textContent !== label) p.tag.textContent = label;
     }
     const seen = new Set();
@@ -516,6 +515,25 @@ export class World {
       v.rotation.y = Math.PI / 2;
       props.add(v);
       props.userData.vacuum = v;
+    } else if (c.scene === 'shocker') {
+      // Lightning bolts crackle round the bear while it flashes and its fur stands on end.
+      const bolts = new THREE.Group();
+      for (let i = 0; i < 5; i++) {
+        const bolt = new THREE.Group();
+        for (let j = 0; j < 4; j++) {
+          const seg = new THREE.Mesh(
+            new THREE.BoxGeometry(0.04, 0.22, 0.04),
+            new THREE.MeshBasicMaterial({ color: j % 2 ? '#fff6a0' : '#7fe6ff' }),
+          );
+          seg.position.y = j * 0.18;
+          seg.rotation.z = j % 2 ? 0.6 : -0.6;
+          bolt.add(seg);
+        }
+        bolt.position.set(Math.cos(i * 1.26) * 0.35, 0.1, Math.sin(i * 1.26) * 0.35);
+        bolts.add(bolt);
+      }
+      props.add(bolts);
+      props.userData.bolts = bolts;
     } else if (c.scene === 'net') {
       const n = netCage(0.5);
       props.add(n);
@@ -550,6 +568,8 @@ export class World {
     if (t >= 1) {
       this.endCutsceneProps();
       if (c.victim) c.victim.override = null;
+      if (c.scene === 'shocker' && c.victim)
+        c.victim.bear.traverse((m) => m.isMesh && m.material?.emissive && m.material.emissive.set('#000000'));
       this.cutscene = null;
       return null;
     }
@@ -577,6 +597,16 @@ export class World {
         n.position.y = Math.max(0.35, 3 - t * 9);
         o.y = t > 0.35 ? 0.35 + Math.sin(time * 6) * 0.08 : 0;
         o.mode = 'wiggle';
+        break;
+      }
+      case 'shocker': {
+        const flick = Math.floor(time * 20) % 2 === 0;
+        c.props.userData.bolts.visible = flick;
+        c.props.userData.bolts.rotation.y = time * 6;
+        o.mode = 'panic';
+        o.spin = Math.sin(time * 70) * 0.2;
+        o.scale = flick ? 1.12 : 1;
+        if (v) v.bear.traverse((m) => m.isMesh && m.material?.emissive && m.material.emissive.set(flick ? '#5fd8ff' : '#000000'));
         break;
       }
       case 'swatter': {
@@ -656,7 +686,7 @@ export class World {
       const o = p.override;
       // Booleans only: three.js draws an object whose `visible` is null.
       p.g.visible = !p.gone || Boolean(c && c.victim === p);
-      p.stars.visible = s.state === 'stun' || s.state === 'swatter';
+      p.stars.visible = s.state === 'stun' || s.state === 'swatter' || s.state === 'shocker';
       p.bees.visible = s.state === 'honey' || Boolean(o && c?.scene === 'honey');
       p.net.visible = s.state === 'net' && !o;
       p.dust.visible = Boolean(p.inFight) && !c;
@@ -671,6 +701,7 @@ export class World {
       else if (s.state === 'net') ((y = 0.35 + Math.sin(time * 5) * 0.06), (mode = 'wiggle'));
       else if (s.state === 'honey') mode = 'wiggle';
       else if (s.state === 'swatter') scaleY = 0.3;
+      else if (s.state === 'shocker') ((mode = 'panic'), (spin = Math.sin(time * 60) * 0.15));
       else if (s.state === 'slide') spin = time * 18;
       else if (s.state === 'search') mode = this.searchPose(p.cur);
       const air = (p.airEnd ?? 0) - now;

@@ -19,7 +19,7 @@ import {
 } from '../shared/constants.js';
 import { generateMaze, mirror, tileAt, zoneOf } from '../shared/maze.js';
 import { move, clampInput } from '../shared/physics.js';
-import { ITEMS, ZONE_LOADOUT, HUNT_LOADOUT, RESPAWN_LOADOUT, COUNTERS, KIT } from '../shared/items.js';
+import { ITEMS, ZONE_LOADOUT, HUNT_LOADOUT, RESPAWN_LOADOUT, COUNTERS, KEYS_NEEDED, EMPTY_SHARE } from '../shared/items.js';
 import { defaultLook, sanitizeLook } from '../shared/looks.js';
 import { LINES, caption } from './lines.js';
 import { createFight, stepFight, fightView } from './fight.js';
@@ -251,9 +251,9 @@ export class Room {
         slide: null,
         inv: [],
         sel: 0,
-        kit: [],
+        keys: 0,
         searching: null,
-        kitWarnAt: 0,
+        keyWarnAt: 0,
         lastA: p.input.a,
         lastB: p.input.b,
         lastS: p.input.s,
@@ -285,6 +285,12 @@ export class Room {
   placeFurniture() {
     this.furniture.clear();
     const spots = this.maze.furnitureSpots;
+    // One layout for every house: some pieces stay empty, others hold one item or several,
+    // and the key goes into a random piece, which may also hold other things.
+    const order = spots.map((_, i) => i).sort(() => this.rand() - 0.5);
+    const filled = order.slice(0, Math.max(1, Math.round(spots.length * (1 - EMPTY_SHARE))));
+    const layout = ZONE_LOADOUT.map(() => filled[Math.floor(this.rand() * filled.length)]);
+    const keySlot = Math.floor(this.rand() * spots.length);
     for (let zone = 0; zone < 4; zone++) {
       const pieces = spots.map((spot) => {
         const m = mirror(spot.x, spot.y, zone, this.maze.size);
@@ -294,8 +300,8 @@ export class Room {
         this.furniture.set(id, piece);
         return piece;
       });
-      ZONE_LOADOUT.forEach((type, i) => pieces[i % pieces.length].items.push({ type }));
-      KIT.forEach((type, k) => pieces[(k * 2 + 1) % pieces.length].items.push({ type, zone }));
+      layout.forEach((slot, i) => pieces[slot].items.push({ type: ZONE_LOADOUT[i] }));
+      pieces[keySlot].items.push({ type: 'key' });
     }
   }
 
@@ -330,16 +336,10 @@ export class Room {
       return;
     }
     const found = [];
-    let foreignOnly = false;
     f.items = f.items.filter((it) => {
       const def = ITEMS[it.type];
-      if (def.kind === 'kit') {
-        if (it.zone === p.slot) {
-          foreignOnly = true;
-          return true;
-        }
-        if (p.kit.includes(it.type)) return true;
-        p.kit.push(it.type);
+      if (def.kind === 'key') {
+        this.gainKey(p);
       } else if (def.kind === 'instant') {
         if (it.type === 'berries') p.hp = Math.min(PLAYER.maxHp, p.hp + PICKUP.healAmount);
         if (it.type === 'carrot') p.speedUntil = this.g + PICKUP.speedMs;
@@ -351,16 +351,30 @@ export class Room {
       found.push(it.type);
       return false;
     });
-    this.event({ kind: 'searched', id: p.id, f: f.id, found, foreignOnly, private: p.id });
-    if (found.some((t) => KIT.includes(t)) && p.kit.length === KIT.length) this.say(p, 'kit');
+    this.event({ kind: 'searched', id: p.id, f: f.id, found, private: p.id });
+  }
+
+  // The fourth key opens the exit for everyone, and the race to it begins.
+  gainKey(p) {
+    p.keys += 1;
+    this.event({ kind: 'key', id: p.id, keys: p.keys });
+    if (p.keys < KEYS_NEEDED) return;
+    this.say(p, 'kit');
+    if (this.phase === PHASE.HUNT) {
+      this.phase = PHASE.ESCAPE;
+      this.phaseEndsAt = Math.max(this.phaseEndsAt, this.g + phaseMs('escape'));
+      this.queueScene({ kind: 'door', caption: `Мишка ${p.name} нашёл все ${KEYS_NEEDED} ключа! Выход открыт!`, ms: DOOR_CUTSCENE_MS });
+      this.event({ kind: 'phase', phase: this.phase });
+    }
   }
 
   dropKit(p) {
-    for (const type of p.kit) {
+    for (let i = 0; i < p.keys; i++) {
       const id = `i${this.nextId++}`;
-      this.items.set(id, { id, type, x: p.x, y: p.y, zone: -1 });
+      const a = (i / Math.max(1, p.keys)) * Math.PI * 2;
+      this.items.set(id, { id, type: 'key', x: p.x + Math.cos(a) * 0.2, y: p.y + Math.sin(a) * 0.2 });
     }
-    p.kit = [];
+    p.keys = 0;
   }
 
   placeMirrored(type, spot) {
@@ -434,13 +448,10 @@ export class Room {
       this.queueScene({ kind: 'gates', caption: 'Ворота открыты! Время ловушек!', ms: GATES_CUTSCENE_MS });
       HUNT_LOADOUT.forEach((type, i) => this.placeMirrored(type, this.maze.huntSpots[i]));
       this.respawn();
-    } else if (this.phase === PHASE.HUNT) {
-      this.phase = PHASE.ESCAPE;
-      this.phaseEndsAt = this.g + phaseMs('escape');
-      this.queueScene({ kind: 'door', caption: 'Выход открыт! Бегите!', ms: DOOR_CUTSCENE_MS });
-    } else if (this.phase === PHASE.ESCAPE) {
+    } else {
+      // Out of time: most keys wins, then whoever is nearest the exit.
       const exit = { x: center(this.maze.exit.x), y: center(this.maze.exit.y) };
-      const alive = this.alivePlayers().sort((a, b) => b.kit.length - a.kit.length || dist(a, exit) - dist(b, exit) || b.hp - a.hp);
+      const alive = this.alivePlayers().sort((a, b) => b.keys - a.keys || dist(a, exit) - dist(b, exit) || b.hp - a.hp);
       this.finish(alive[0] ?? null, 'time');
       return;
     }
@@ -522,9 +533,9 @@ export class Room {
     this.triggerTraps(p);
 
     if (this.phase === PHASE.ESCAPE && tileAt(this.maze, Math.floor(p.x), Math.floor(p.y)) === TILE.EXIT) {
-      if (p.kit.length === KIT.length) this.finish(p, 'exit');
-      else if (g >= p.kitWarnAt) {
-        p.kitWarnAt = g + 2000;
+      if (p.keys >= KEYS_NEEDED) this.finish(p, 'exit');
+      else if (g >= p.keyWarnAt) {
+        p.keyWarnAt = g + 2000;
         this.say(p, 'needkit');
         this.event({ kind: 'needkit', private: p.id });
       }
@@ -629,10 +640,11 @@ export class Room {
     for (const [id, it] of this.items) {
       if (dist(p, it) > PICKUP.radius) continue;
       const def = ITEMS[it.type];
-      if (def.kind === 'kit') {
-        if (it.zone === p.slot || p.kit.includes(it.type)) continue;
-        p.kit.push(it.type);
-        if (p.kit.length === KIT.length) this.say(p, 'kit');
+      if (def.kind === 'key') {
+        this.items.delete(id);
+        this.gainKey(p);
+        this.event({ kind: 'pickup', id: p.id, item: it.type });
+        continue;
       } else if (def.kind === 'instant') {
         if (it.type === 'berries') p.hp = Math.min(PLAYER.maxHp, p.hp + PICKUP.healAmount);
         if (it.type === 'carrot') p.speedUntil = this.g + PICKUP.speedMs;
@@ -771,7 +783,7 @@ export class Room {
       }
       foe.hp -= dmg;
       fight.f[me.id].dealt += dmg;
-      this.event({ kind: 'hit', by: me.id, to: foe.id, move: e.move, dmg, crit: e.crit, club: club >= 0 });
+      this.event({ kind: 'hit', by: me.id, to: foe.id, move: e.move, dmg, crit: e.crit, club: club >= 0, combo: e.combo });
       if (foe.hp <= 0) {
         this.endFight(fight, foe);
         this.knockOut(foe, me);
@@ -801,16 +813,13 @@ export class Room {
       p.state = p === loser ? 'stun' : 'free';
       p.stateUntil = p === loser ? this.g + FIGHT.loserStunMs : 0;
     }
-    // The winner of a fight on points takes one exit-kit part the loser carries.
+    // The winner of a fight on points takes one key from the loser.
     const winner = loser ? (loser === a ? b : a) : null;
     let stole = null;
-    if (winner?.alive && loser?.alive) {
-      const options = loser.kit.filter((k) => !winner.kit.includes(k));
-      if (options.length) {
-        stole = options[Math.floor(this.rand() * options.length)];
-        loser.kit = loser.kit.filter((k) => k !== stole);
-        winner.kit.push(stole);
-      }
+    if (winner?.alive && loser?.alive && loser.keys > 0) {
+      stole = 'key';
+      loser.keys -= 1;
+      this.gainKey(winner);
     }
     this.event({ kind: 'fightEnd', a: a.id, b: b.id, loser: loser?.id ?? null, stole });
   }
@@ -931,7 +940,7 @@ export class Room {
       slow: g < p.slowUntil,
       fast: g < p.speedUntil,
       air: Math.max(0, p.jumpUntil - g),
-      kit: p.kit,
+      keys: p.keys,
       conn: p.connected,
       zone: zoneOf(this.maze, p.x, p.y),
     }));

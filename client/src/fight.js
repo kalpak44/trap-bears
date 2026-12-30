@@ -68,8 +68,9 @@ export class FightScene {
     this.banner('БОЙ!', 1200);
   }
 
-  banner(text, ms) {
+  banner(text, ms, cls = '') {
     const banner = document.getElementById('f-banner');
+    banner.className = `f-banner ${cls}`;
     banner.textContent = text;
     banner.style.display = '';
     banner.style.animation = 'none';
@@ -123,6 +124,13 @@ export class FightScene {
             ? 'БУМ!'
             : pick(['БАЦ!', 'ХРЯСЬ!', 'ТЮК!', 'БДЫЩ!']);
       this.pop(e.club ? `${word} 🏏` : word, victim, e.crit ? 'crit' : '');
+      if (e.combo) {
+        this.banner(`${e.combo.toUpperCase()}!`, 1100, 'combo');
+        this.shake = Math.max(this.shake ?? 0, 0.3);
+        this.spray(victim, 'stars', 16);
+        victim.launch = 1;
+        this.onCombo?.();
+      }
       victim.squash = 1;
       victim.idleSince = performance.now();
       attacker.idleSince = performance.now();
@@ -251,6 +259,10 @@ export class FightScene {
       else if (s.act === 'punch') mode = s.at < 110 ? 'windup' : 'punch';
       else if (s.act === 'kick') mode = s.at < 150 ? 'crouch' : 'kick';
       else if (s.act === 'airkick') mode = 'airkick';
+      else if (s.act === 'uppercut') mode = s.at < 120 ? 'crouch' : 'uppercut';
+      else if (s.act === 'flop') mode = 'flop';
+      else if (s.act === 'tackle') mode = 'tackle';
+      else if (s.act === 'whirl') mode = 'kick';
       else if (s.bl) mode = 'block';
       else if (s.cr) mode = 'crouch';
       // Standing still too long turns into showing off.
@@ -282,6 +294,9 @@ export class FightScene {
       const air = Math.sin(Math.PI * (1 - f.launch)) * f.launch * 1.2;
       f.root.position.y = f.baseY + (f.launch > 0 ? air : 0);
       f.root.rotation.z = f.launch * f.side * Math.PI * 2 * (1 - f.launch) + spinZ;
+      // The spinning kick turns the attacker right round; the belly flop lands flat.
+      if (s.act === 'whirl') f.bear.rotation.y += (s.at / 300) * Math.PI * 2;
+      if (s.act === 'flop') f.root.rotation.z = -f.side * 1.2;
       const crouch = s.cr ? 0.72 : 1;
       f.bear.scale.set(0.75 * (1 + wobble), 0.75 * crouch * (1 - wobble), 0.75 * (1 + wobble));
       f.shadow.scale.setScalar(1 - Math.min(0.6, f.root.position.y * 0.3));
