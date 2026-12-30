@@ -490,6 +490,8 @@ input {
 }
 .hud-right {
   pointer-events: auto;
+  display: flex;
+  gap: 8px;
 }
 .btn-small-round {
   position: static;
@@ -876,4 +878,22 @@ body.cine #hud,
 body.cine #torch,
 body.cine #fight {
   display: none !important;
+}
+
+/* One fullscreen button outside the HUD; the HUD carries its own beside the mute. */
+.fs-btn {
+  top: calc(12px + var(--safe-t));
+  left: calc(12px + var(--safe-l));
+  width: 52px;
+  height: 52px;
+  font-size: 26px;
+  z-index: 25;
+}
+body.on-lobby .fs-btn {
+  top: calc(72px + var(--safe-t));
+}
+body.on-game .fs-btn,
+body.fs-off .fs-btn,
+body.fs-off #fs-hud {
+  display: none;
 }

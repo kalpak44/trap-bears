@@ -93,6 +93,7 @@
           <b id="phase-timer"></b>
         </div>
         <div class="hud-right">
+          <button id="fs-hud" class="btn-round btn-small-round" aria-label="Во весь экран">⛶</button>
           <button id="mute" class="btn-round btn-small-round" aria-label="Звук">🔊</button>
         </div>
       </div>
@@ -141,6 +142,17 @@
       </div>
     </section>
 
+    <button id="fs" class="btn-round btn-blue fs-btn" aria-label="Во весь экран">⛶</button>
+    <div id="fs-hint" class="screen modal hidden">
+      <div class="card rules-card">
+        <h2>Во весь экран</h2>
+        <p>
+          На iPhone игра открывается во весь экран с главного экрана: нажми «Поделиться» <b>⎋</b>, затем «На экран „Домой“», и запускай
+          мишек оттуда.
+        </p>
+        <button class="btn btn-yellow close-fs-hint">Понятно!</button>
+      </div>
+    </div>
     <div id="rotate" class="rotate">Поверни телефон 📱↻</div>
     <script type="module" src="/src/main.js"></script>
   </body>

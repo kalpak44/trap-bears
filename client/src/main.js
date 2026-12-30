@@ -11,6 +11,7 @@ import { FightScene } from './fight.js';
 import { Controls } from './controls.js';
 import { Audio, localStorageGet, localStorageSet } from './audio.js';
 import { Net } from './net.js';
+import * as fullscreen from './fullscreen.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -132,6 +133,7 @@ function show(screen) {
   app.screen = screen;
   for (const id of ['home', 'lobby', 'hud', 'over', 'fight']) $(id).classList.toggle('hidden', !visibleOn(id, screen));
   $('torch').classList.toggle('on', screen === 'game' && !app.fight);
+  for (const name of ['home', 'lobby', 'game', 'over']) document.body.classList.toggle(`on-${name}`, screen === name);
 }
 
 function visibleOn(id, screen) {
@@ -155,11 +157,13 @@ function myName() {
 
 $('create').onclick = () => {
   audio.unlock();
+  fullscreen.enter();
   net.hello(myName());
   net.send({ t: 'create' });
 };
 $('join').onclick = () => {
   audio.unlock();
+  fullscreen.enter();
   const code = $('code').value.trim().toUpperCase();
   if (code.length !== 4) return ($('home-error').textContent = 'Код — это 4 буквы');
   net.hello(myName());
@@ -206,6 +210,24 @@ $('leave').onclick = leave;
 $('again').onclick = () => net.send({ t: 'again' });
 $('mute').onclick = () => ($('mute').textContent = audio.toggleMute() ? '🔇' : '🔊');
 document.addEventListener('pointerdown', () => audio.unlock(), { passive: true });
+
+// The button toggles fullscreen where the browser allows it; on iPhone it explains the
+// home-screen route instead, and once launched from there it hides itself.
+const toggleFullscreen = () => {
+  if (fullscreen.supported()) fullscreen.active() ? fullscreen.exit() : fullscreen.enter();
+  else $('fs-hint').classList.remove('hidden');
+};
+const syncFullscreen = () => {
+  const icon = fullscreen.active() ? '🗗' : '⛶';
+  $('fs').textContent = icon;
+  $('fs-hud').textContent = icon;
+  document.body.classList.toggle('fs-off', fullscreen.standalone());
+};
+$('fs').onclick = toggleFullscreen;
+$('fs-hud').onclick = toggleFullscreen;
+document.querySelector('.close-fs-hint').onclick = () => $('fs-hint').classList.add('hidden');
+fullscreen.onChange(syncFullscreen);
+syncFullscreen();
 
 function sendLook() {
   localStorageSet('look', JSON.stringify(app.look));
