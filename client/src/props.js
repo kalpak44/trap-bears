@@ -160,28 +160,6 @@ export function vacuum(scale = 1) {
   return g;
 }
 
-function pit() {
-  const g = new THREE.Group();
-  mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.02, 16), '#0a0608', 0, 0.012, 0, g);
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.06, 4, 16), mat('#6b4423'));
-  ring.rotation.x = Math.PI / 2;
-  ring.position.y = 0.03;
-  g.add(ring);
-  return g;
-}
-
-// What everyone else sees of any trap: a heap of earth and leaves, identical every time.
-function disguise() {
-  const g = new THREE.Group();
-  const mound = new THREE.Mesh(new THREE.SphereGeometry(0.34, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), mat('#6b4a2b'));
-  mound.scale.y = 0.35;
-  g.add(mound);
-  const leaves = leafPile(8, 3);
-  leaves.position.y = 0.08;
-  g.add(leaves);
-  return g;
-}
-
 function keyModel() {
   const g = new THREE.Group();
   const ring = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.03, 6, 12), mat('#ffcc22', { emissive: '#664400' }));
@@ -402,7 +380,6 @@ const ITEM_BUILDERS = {
   sneakers: () => shoe('#3b8cff', false),
   boots: () => shoe('#ffcc22', true),
   shovel,
-  leaves: () => leafPile(5),
   banana: () => banana(false),
   honey: honeyJar,
   net: netCoil,
@@ -425,68 +402,6 @@ export function buildItem(type) {
   glow.material = mat('#fff3a8', { transparent: true, opacity: 0.35 });
   g.add(glow);
   g.userData.model = model;
-  return g;
-}
-
-export function buildTrap(t, zoneColor) {
-  const g = new THREE.Group();
-  let model;
-  switch (t.type) {
-    case 'pit':
-      model = pit();
-      break;
-    case 'mask':
-      model = disguise();
-      break;
-    case 'banana':
-      model = banana(true);
-      break;
-    case 'honey':
-      model = puddle('#f2a516');
-      break;
-    case 'net':
-      model = new THREE.Group();
-      model.add(netCoil());
-      break;
-    case 'shocker':
-      model = shockerModel();
-      break;
-    case 'spring':
-    case 'pie':
-    case 'potion':
-    case 'bucket':
-    case 'tickler':
-    case 'stink':
-    case 'bubble':
-    case 'honeybucket':
-    case 'soap':
-      model = ITEM_BUILDERS[t.type]();
-      model.position.y = 0.12;
-      break;
-    case 'swatter':
-      model = swatter(0.8);
-      model.position.y = 0.02;
-      break;
-    case 'magnet':
-      model = magnet();
-      break;
-    case 'vacuum':
-      model = vacuum(0.8);
-      break;
-    default:
-      model = new THREE.Group();
-  }
-  g.add(model);
-  // Your own traps carry a ring in your colour so you never forget where they are.
-  if (t.mine) {
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.4, 0.46, 20),
-      mat(zoneColor, { transparent: true, opacity: 0.8, side: THREE.DoubleSide }),
-    );
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.03;
-    g.add(ring);
-  }
   return g;
 }
 

@@ -65,10 +65,6 @@ export class Controls {
     const release = () => (this.bHeld = false);
     b.addEventListener('pointerup', release);
     b.addEventListener('pointercancel', release);
-    document.getElementById('btn-search').addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      this.s++;
-    });
     const guard = document.getElementById('btn-guard');
     guard.addEventListener('pointerdown', (e) => {
       e.preventDefault();

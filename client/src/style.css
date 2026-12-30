@@ -1175,3 +1175,8 @@ body.in-fight .room-label {
   font-size: 7vmin;
   z-index: 16;
 }
+
+/* B searches, so it fades when there is nothing to search within reach. */
+.pad.dim {
+  opacity: 0.45;
+}

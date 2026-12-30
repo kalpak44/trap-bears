@@ -591,8 +591,9 @@ function onEvent(e) {
       fightScene.onEvent(e, app.me);
       audio.sfx('block');
       break;
-    case 'jump':
-      if (e.id === app.me) audio.sfx('boing');
+    case 'needfurniture':
+      toast('Ловушку можно спрятать только в мебель — подойди к ней');
+      audio.sfx('nope');
       break;
     case 'windup':
       if (e.id === app.me) audio.sfx('whiff');
@@ -670,18 +671,12 @@ function updateHud(s, me) {
   const held = s.inv[s.sel];
   const nearPiece =
     app.pred && me.alive && me.state === 'free' && !app.fight ? world.nearestFurniture(app.pred, FURNITURE_RULES.reach) : null;
-  $('btn-search').classList.toggle('hidden', !nearPiece);
   const trap = held && ITEMS[held.type].kind === 'trap';
-  $('a-label').textContent = app.fight
-    ? 'удар'
-    : !held
-      ? 'помахать'
-      : trap && nearPiece && held.type !== 'leaves'
-        ? 'спрятать'
-        : trap
-          ? 'поставить'
-          : 'что это?';
-  $('b-label').textContent = app.fight ? 'пинок' : 'прыжок';
+  $('a-label').textContent = app.fight ? 'удар' : !held ? 'помахать' : trap ? 'ловушка' : 'что это?';
+  $('btn-a').classList.toggle('dim', Boolean(!app.fight && trap && !nearPiece));
+  // Outside a fight there are two buttons: A hides a trap in a hideout, B searches one.
+  $('b-label').textContent = app.fight ? 'пинок' : 'обыскать';
+  $('btn-b').classList.toggle('dim', !app.fight && !nearPiece);
 }
 
 // Q and E switch items on a keyboard; on a phone the bag slots are tapped instead.
@@ -882,5 +877,7 @@ function loadLook() {
   return randomLook();
 }
 
+// Handles for headless play-tests to read game state; nothing in the game uses them.
+window.__trapBears = { app, world };
 show('home');
 audio.music('menu');

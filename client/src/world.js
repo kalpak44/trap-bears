@@ -3,21 +3,7 @@ import { TILE, PHASE, JUMP } from '../../shared/constants.js';
 import { tileAt, roomAt, mirror, isPassable } from '../../shared/maze.js';
 import { ZONE_COLORS } from '../../shared/looks.js';
 import { buildBear, animateBear } from './bear.js';
-import {
-  buildItem,
-  buildTrap,
-  buildFurniture,
-  buildDecor,
-  stars,
-  bees,
-  dustCloud,
-  netCage,
-  swatter,
-  vacuum,
-  skeleton,
-  mole,
-  flies,
-} from './props.js';
+import { buildItem, buildFurniture, buildDecor, stars, bees, dustCloud, netCage, swatter, vacuum, skeleton, mole, flies } from './props.js';
 import { FURNITURE } from '../../shared/items.js';
 import { FURNITURE_RULES } from '../../shared/constants.js';
 
@@ -90,6 +76,7 @@ export class World {
     this.wallMesh = wallMesh;
 
     this.furnishRooms(maze);
+    this.placeDecorFurniture(maze);
     this.buildDoors(maze);
     this.gates = maze.gates.map((p) => this.fence(p, '#a8743a', '#6b4423'));
     this.centerGates = maze.centerGates.map((p) => this.fence(p, '#ff4d5e', '#ffffff'));
@@ -181,6 +168,22 @@ export class World {
           d.position.set(m.x + 0.5 + (corner ? 0.6 : 0), 0, m.y + 0.5 + (corner ? 0.6 : 0));
           this.root.add(d);
         }
+      }
+    }
+  }
+
+  // The furniture that only furnishes: the hallway's piece and every room's second one.
+  placeDecorFurniture(maze) {
+    for (const spot of maze.decorSpots) {
+      for (let zone = 0; zone < 4; zone++) {
+        const m = mirror(spot.x, spot.y, zone, maze.size);
+        const wx = zone & 1 ? -spot.wall.x : spot.wall.x;
+        const wy = zone & 2 ? -spot.wall.y : spot.wall.y;
+        const g = buildFurniture(spot.kind);
+        const back = spot.kind === 'painting' ? 0.44 : 0.26;
+        g.position.set(m.x + 0.5 + wx * back, 0, m.y + 0.5 + wy * back);
+        g.rotation.y = Math.atan2(-wx, -wy);
+        this.root.add(g);
       }
     }
   }
@@ -492,23 +495,6 @@ export class World {
 
     this.syncDoorRigs(state.doorRigs);
     if (state.furniture) this.syncFurniture(state.furniture, ZONE_COLORS[this.roster.get(myId)?.slot] ?? '#fff');
-    const tseen = new Set();
-    for (const t of state.traps) {
-      const key = `${t.id}|${t.type}|${t.mine}`;
-      tseen.add(key);
-      if (this.traps.has(key)) continue;
-      const me = this.roster.get(myId);
-      const g = buildTrap(t, ZONE_COLORS[me?.slot] ?? '#fff');
-      g.position.set(t.x, 0, t.y);
-      if (t.mine && t.type !== 'pit')
-        g.traverse((o) => o.material && ((o.material = o.material.clone()), (o.material.transparent = true), (o.material.opacity = 0.6)));
-      this.root.add(g);
-      this.traps.set(key, g);
-      if (this.ready) this.burst(t.x, t.y, 'puff');
-    }
-    this.ready = true;
-    for (const [key, g] of this.traps) if (!tseen.has(key)) (this.root.remove(g), this.traps.delete(key));
-
     // Fights are a dust cloud for everyone who is not in them.
     for (const p of this.players.values()) p.inFight = null;
     for (const f of state.fights) {
@@ -740,7 +726,10 @@ export class World {
     const t = (now - c.start) / c.ms;
     if (t >= 1) {
       this.endCutsceneProps();
-      if (c.victim) c.victim.override = null;
+      if (c.victim) {
+        c.victim.override = null;
+        c.victim.gone = false;
+      }
       if ((c.scene === 'shocker' || c.scene === 'potion' || c.scene === 'honeybucket') && c.victim)
         c.victim.bear.traverse((m) => m.isMesh && m.material?.emissive && m.material.emissive.set('#000000'));
       this.cutscene = null;
@@ -1077,11 +1066,15 @@ export class World {
       p.ring.visible = s.alive;
       p.g.traverse((m) => {
         if (m.isMesh && m.material && !Array.isArray(m.material)) {
+          // A bear that left the game is drawn faint; one back in play is solid again.
           if (!s.alive && !m.material.userData.ghost) {
-            m.material = m.material.clone();
+            const solid = m.material;
+            m.material = solid.clone();
             m.material.transparent = true;
             m.material.opacity = 0.45;
-            m.material.userData.ghost = true;
+            m.material.userData = { ghost: true, solid };
+          } else if (s.alive && m.material.userData.ghost) {
+            m.material = m.material.userData.solid;
           }
         }
       });

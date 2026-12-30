@@ -9,7 +9,6 @@ import {
   CUTSCENE_MS,
   KO,
   FURNITURE_RULES,
-  JUMP,
   DOOR_CUTSCENE_MS,
   FIGHT,
   PLAYER,
@@ -109,17 +108,19 @@ test('searching furniture fills the bag and finds keys', () => {
   assert.ok(!piece.items.some((i) => i.type === 'key'));
 });
 
-test('traps can be set while gathering, on the floor or hidden in furniture', () => {
+test('traps go only into hideouts, and whoever opens one next gets the surprise', () => {
   const { room, ids, start, advance, p, sent } = setup(2);
   start();
   const bear = p(0);
-  bear.inv = [
-    { type: 'shovel', uses: 1 },
-    { type: 'swatter', uses: 1 },
-  ];
+  bear.inv = [{ type: 'swatter', uses: 1 }];
   room.handle(ids[0], { t: 'input', mx: 0, my: 0, a: 1, b: 0 });
   advance(50);
-  assert.equal([...room.traps.values()].filter((t) => t.type === 'pit').length, 1);
+  assert.equal(bear.inv.length, 1);
+  const refused = sent
+    .filter((x) => x.msg.t === 'state' && x.id === ids[0])
+    .flatMap((x) => x.msg.ev)
+    .some((e) => e.kind === 'needfurniture');
+  assert.ok(refused);
 
   const piece = furnitureOf(room, 3);
   bear.x = piece.x;
@@ -135,7 +136,7 @@ test('traps can be set while gathering, on the floor or hidden in furniture', ()
   const victim = p(1);
   victim.x = piece.x;
   victim.y = piece.y;
-  room.handle(ids[1], { t: 'input', mx: 0, my: 0, a: 0, b: 0, s: 1 });
+  room.handle(ids[1], { t: 'input', mx: 0, my: 0, a: 0, b: 1 });
   advance(FURNITURE_RULES.searchMs + 100);
   assert.equal(victim.state, 'swatter');
   assert.equal(piece.rig, null);
@@ -152,16 +153,15 @@ test('the new traps: spring, pie, potion, bucket, tickler, stink and bubble', ()
   const v = p(1);
   v.immuneUntil = Infinity;
   const owner = p(0).id;
-  let n = 0;
   const hit = (type) => {
-    room.traps.set(`n${++n}`, { id: `n${n}`, type, x: v.x, y: v.y, owner, group: `g${n}`, occupant: null });
+    room.applyTrap(v, { type, x: v.x, y: v.y, owner });
     advance(50);
     // Through this trap's own cutscene only: the world is frozen while it plays.
     advance(CUTSCENE_MS + 100);
   };
 
   const from = { x: v.x, y: v.y };
-  room.traps.set('sp', { id: 'sp', type: 'spring', x: v.x, y: v.y, owner, group: 'sp', occupant: null });
+  room.applyTrap(v, { type: 'spring', x: v.x, y: v.y, owner });
   advance(50);
   assert.equal(v.state, 'spring');
   skipCutscenes();
@@ -198,41 +198,13 @@ test('the new traps: spring, pie, potion, bucket, tickler, stink and bubble', ()
   assert.equal(v.state, 'free');
 });
 
-test('a trap over a door falls on whoever walks through, jumping or not', () => {
-  const { room, ids, toHunt, advance, p, sent } = setup(2);
-  toHunt();
-  const [owner, v] = [p(0), p(1)];
-  const door = [...room.doors.values()][0];
-  owner.x = door.x + 0.5;
-  owner.y = door.y + 0.5;
-  owner.inv = [{ type: 'honeybucket', uses: 1 }];
-  room.handle(ids[0], { t: 'input', mx: 0, my: 0, a: 1, b: 0 });
-  advance(50);
-  assert.deepEqual(door.rig, { type: 'honeybucket', owner: owner.id });
-  owner.x = owner.y = 1.5;
-
-  v.immuneUntil = Infinity;
-  v.x = door.x + 0.5;
-  v.y = door.y + 0.5;
-  v.jumpUntil = room.g + 10_000;
-  advance(50);
-  assert.equal(v.state, 'honeybucket');
-  assert.ok(v.stickyUntil > room.g);
-  assert.equal(door.rig, null);
-  const scene = sent
-    .filter((x) => x.msg.t === 'state')
-    .flatMap((x) => x.msg.ev)
-    .find((e) => e.kind === 'cutscene' && e.scene === 'honeybucket');
-  assert.match(scene.caption, /^Сюрприз над дверью!/);
-});
-
 test('a slippery floor slides the bear until it smacks into a wall', () => {
   const { room, ids, toHunt, advance, p, sent } = setup(2);
   toHunt();
   const v = p(1);
   v.immuneUntil = Infinity;
   room.handle(ids[1], { t: 'input', mx: -1, my: 0, a: 0, b: 0 });
-  room.traps.set('soap', { id: 'soap', type: 'soap', x: v.x, y: v.y, owner: p(0).id, group: 's', occupant: null });
+  room.applyTrap(v, { type: 'soap', x: v.x, y: v.y, owner: p(0).id });
   advance(50);
   assert.equal(v.state, 'skate');
   assert.equal(room.cutscene, null);
@@ -252,7 +224,7 @@ test('a counter defuses its trap and is used up', () => {
   const v = p(1);
   v.immuneUntil = Infinity;
   v.inv = [{ type: 'umbrella', uses: 1 }];
-  room.traps.set('s', { id: 's', type: 'swatter', x: v.x, y: v.y, owner: p(0).id, group: 'x', occupant: null });
+  room.applyTrap(v, { type: 'swatter', x: v.x, y: v.y, owner: p(0).id });
   advance(50);
   assert.equal(v.state, 'free');
   assert.equal(v.hp, PLAYER.maxHp);
@@ -260,7 +232,7 @@ test('a counter defuses its trap and is used up', () => {
   assert.equal(room.cutscene.kind, 'saved');
   assert.match(room.cutscene.caption, /☂️/);
   skipCutscenes();
-  room.traps.set('s2', { id: 's2', type: 'swatter', x: v.x, y: v.y, owner: p(0).id, group: 'y', occupant: null });
+  room.applyTrap(v, { type: 'swatter', x: v.x, y: v.y, owner: p(0).id });
   advance(50);
   assert.equal(v.state, 'swatter');
 });
@@ -304,88 +276,12 @@ test('keys are picked up, dropped on a knockout and stolen in a fight', () => {
   assert.equal(a.keys, 1);
 });
 
-test('a pit hides among identical patches and freezes the world when someone falls in', () => {
-  const { room, ids, toHunt, advance, p, sent } = setup(2);
-  toHunt();
-  assert.equal(room.phase, PHASE.HUNT);
-  const owner = p(0);
-  const victim = p(1);
-  owner.inv = [{ type: 'shovel', uses: 1 }];
-  owner.sel = 0;
-  room.handle(ids[0], { t: 'input', mx: 0, my: 0, a: 1, b: 0 });
-  advance(50);
-  const placed = [...room.traps.values()];
-  assert.equal(placed.length, 3);
-  assert.equal(placed.filter((t) => t.type === 'pit').length, 1);
-  assert.equal(new Set(placed.map((t) => `${t.x},${t.y}`)).size, 3);
-
-  const seen = room.viewFor(victim);
-  assert.deepEqual(
-    seen.map((t) => t.type),
-    ['mask', 'mask', 'mask'],
-  );
-  assert.equal(room.viewFor(owner).filter((t) => t.type === 'pit' && t.mine).length, 1);
-
-  const pit = placed.find((t) => t.type === 'pit');
-  const decoy = placed.find((t) => t.type === 'mask');
-  owner.x = 1.5;
-  owner.y = 3.5;
-  victim.immuneUntil = Infinity;
-  victim.x = decoy.x;
-  victim.y = decoy.y;
-  advance(50);
-  assert.equal(room.traps.has(decoy.id), false);
-  assert.equal(victim.state, 'free');
-
-  victim.x = pit.x;
-  victim.y = pit.y;
-  const hp = victim.hp;
-  advance(50);
-  assert.equal(victim.state, 'pit');
-  assert.equal(victim.hp, hp - TRAP.pit.damage);
-  assert.equal([...room.traps.values()].filter((t) => t.type === 'mask').length, 0);
-  assert.ok(room.cutscene);
-  const g = room.g;
-  advance(CUTSCENE_MS - 200);
-  assert.equal(room.g, g);
-  advance(400);
-  assert.equal(room.cutscene, null);
-  advance(TRAP.pit.holdMs + 100);
-  assert.equal(victim.state, 'free');
-  assert.equal(room.traps.size, 0);
-  const caps = sent
-    .filter((s) => s.msg.t === 'state')
-    .flatMap((s) => s.msg.ev)
-    .filter((e) => e.kind === 'cutscene' && e.scene === 'pit');
-  assert.match(caps[0].caption, /Мишка Bear1 упал в яму игрока Bear0/);
-});
-
-test('leaves place three empty patches, and a jump clears any patch', () => {
-  const { room, ids, toHunt, advance, p } = setup(2);
-  toHunt();
-  p(0).inv = [{ type: 'leaves', uses: 1 }];
-  room.handle(ids[0], { t: 'input', mx: 0, my: 0, a: 1, b: 0 });
-  advance(50);
-  assert.equal([...room.traps.values()].filter((t) => t.type === 'mask').length, 3);
-
-  const v = p(1);
-  v.immuneUntil = Infinity;
-  room.traps.set('n', { id: 'n', type: 'net', x: v.x, y: v.y, owner: p(0).id, group: 'x', occupant: null });
-  room.handle(ids[1], { t: 'input', mx: 0, my: 0, a: 0, b: 1 });
-  advance(50);
-  assert.equal(v.state, 'free');
-  assert.ok(room.traps.has('n'));
-  room.handle(ids[1], { t: 'input', mx: 0, my: 0, a: 0, b: 2 });
-  advance(JUMP.ms + 100);
-  assert.equal(v.state, 'net');
-});
-
 test('a ladder shortens the pit and is used up', () => {
   const { room, toHunt, advance, p, skipCutscenes } = setup(2);
   toHunt();
   const victim = p(1);
   victim.inv = [{ type: 'ladder', uses: 1 }];
-  room.traps.set('t1', { id: 't1', type: 'pit', x: 5.5, y: 5.5, owner: p(0).id, covered: false, occupant: null });
+  room.applyTrap(victim, { type: 'pit', x: 5.5, y: 5.5, owner: p(0).id });
   victim.x = 5.5;
   victim.y = 5.5;
   advance(50);
@@ -396,14 +292,14 @@ test('a ladder shortens the pit and is used up', () => {
   assert.equal(victim.state, 'free');
 });
 
-test('banana, honey, net and decoy leaves each do their own thing', () => {
+test('banana, magnet, honey, swatter and net each do their own thing', () => {
   const { room, toHunt, advance, p, skipCutscenes } = setup(2);
   toHunt();
   const v = p(1);
   const owner = p(0).id;
   v.immuneUntil = Infinity;
   const place = (type) => {
-    room.traps.set(type, { id: type, type, x: v.x, y: v.y, owner, covered: false, occupant: null });
+    room.applyTrap(v, { type, x: v.x, y: v.y, owner });
     advance(50);
   };
   place('magnet');
@@ -423,9 +319,6 @@ test('banana, honey, net and decoy leaves each do their own thing', () => {
   skipCutscenes();
   advance(TRAP.net.holdMs + 100);
   assert.equal(v.state, 'free');
-  place('mask');
-  assert.equal(room.traps.has('mask'), false);
-  assert.equal(room.cutscene, null);
   place('banana');
   assert.equal(v.state, 'slide');
   skipCutscenes();
@@ -440,9 +333,9 @@ test('the vacuum appears with the hunt and blows a bear out unless a helmet save
   const [owner, saved, gone] = [p(0), p(1), p(2)];
   for (const v of [saved, gone]) v.immuneUntil = Infinity;
   saved.inv = [{ type: 'helmet', uses: 3 }];
-  room.traps.set('v1', { id: 'v1', type: 'vacuum', x: saved.x + 2, y: saved.y, owner: owner.id, covered: false, occupant: null });
   const spawn = { x: saved.x, y: saved.y };
   saved.x += 2;
+  room.applyTrap(saved, { type: 'vacuum', x: saved.x, y: saved.y, owner: owner.id });
   advance(50);
   assert.equal(saved.alive, true);
   assert.equal(saved.inv.length, 0);
@@ -452,7 +345,7 @@ test('the vacuum appears with the hunt and blows a bear out unless a helmet save
   gone.keys = 1;
   const home = { x: gone.x, y: gone.y };
   gone.x += 2;
-  room.traps.set('v2', { id: 'v2', type: 'vacuum', x: gone.x, y: gone.y, owner: owner.id, covered: false, occupant: null });
+  room.applyTrap(gone, { type: 'vacuum', x: gone.x, y: gone.y, owner: owner.id });
   advance(50);
   assert.equal(gone.alive, true);
   assert.equal(gone.state, 'ko');

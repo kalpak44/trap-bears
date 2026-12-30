@@ -1,9 +1,8 @@
-// Kinds: `trap` is placed with A (on the floor, or hidden in furniture), `passive` works on
+// Kinds: `trap` is hidden in a hideout with A, `passive` works on
 // its own from the bag, `counter` defuses one kind of trap, `instant` is used on pickup and
 // `key` is one of the four exit keys, carried outside the bag.
 export const ITEMS = {
   shovel: { kind: 'trap', label: 'Лопата', icon: '⛏️', hint: 'Выкопай яму, из которой не выбраться' },
-  leaves: { kind: 'trap', label: 'Листья', icon: '🍂', hint: 'Три фальшивые кучки — пусть гадают!' },
   banana: { kind: 'trap', label: 'Банан', icon: '🍌', hint: 'Брось скользкую кожуру' },
   honey: { kind: 'trap', label: 'Мёд', icon: '🍯', hint: 'Приклеит к полу' },
   swatter: { kind: 'trap', label: 'Мухобойка', icon: '🪰', hint: 'Шлёп! Расплющит и оглушит' },
@@ -76,7 +75,6 @@ export const FURNITURE = {
 // starts with an advantage.
 export const ZONE_LOADOUT = [
   'shovel',
-  'leaves',
   'banana',
   'honey',
   'net',

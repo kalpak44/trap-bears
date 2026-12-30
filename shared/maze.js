@@ -108,13 +108,15 @@ function placeFurniture(grid, rooms, rng) {
         }
       }
     }
+    // One hideout per room; the hallway's piece and every second piece only furnish.
     const kinds = THEMES[r.theme].furniture;
-    for (const kind of kinds) {
+    kinds.forEach((kind, i) => {
       const free = rng.shuffle(edge).find((e) => !used.has(`${e.x},${e.y}`));
-      if (!free) continue;
+      if (!free) return;
       used.add(`${free.x},${free.y}`);
-      spots.push({ x: free.x, y: free.y, kind, wall: free.wall, room: `${r.rx},${r.ry}` });
-    }
+      const searchable = i === 0 && r.theme !== 'hall';
+      spots.push({ x: free.x, y: free.y, kind, wall: free.wall, room: `${r.rx},${r.ry}`, searchable });
+    });
   }
   return spots;
 }
@@ -145,7 +147,9 @@ export function generateMaze(seed, q = QUADRANT) {
   grid[mid][g] = TILE.GATE;
   grid[mid - 1][mid] = TILE.CENTER_GATE;
   grid[mid][mid - 1] = TILE.CENTER_GATE;
-  const furnitureSpots = placeFurniture(grid, rooms, rng);
+  const placed = placeFurniture(grid, rooms, rng);
+  const furnitureSpots = placed.filter((f) => f.searchable);
+  const decorSpots = placed.filter((f) => !f.searchable);
   const tiles = new Uint8Array(size * size);
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
@@ -195,7 +199,7 @@ export function generateMaze(seed, q = QUADRANT) {
     }
   }
 
-  return { seed, q, size, tiles, gates, centerGates, exit, spawns, rooms, furnitureSpots, huntSpots, respawnSpots, doors };
+  return { seed, q, size, tiles, gates, centerGates, exit, spawns, rooms, furnitureSpots, huntSpots, respawnSpots, doors, decorSpots };
 }
 
 // Which room of which zone a point is in, for the room-name label on the client.

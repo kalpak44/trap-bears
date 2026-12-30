@@ -13,19 +13,14 @@ Nobody is ever out. A bear knocked out by a fight or a trap sees stars for a few
 on the floor, and loses every key to whoever knocked it out (or drops them, with nobody to take them).
 Every house is a mirror image of the others, with the same rooms, furniture and contents.
 
-**Houses.** Each zone is a 3×3 grid of themed rooms (hallway, kitchen, bedroom, library, bee garden,
-storeroom) joined by doorways, generated anew each round. Most items hide in the furniture: wardrobes,
-fridges, beds, bookcases, paintings, coat racks, chests, haystacks and beehives.
+**Houses.** Each zone is a 3×3 grid of themed rooms joined by doorways, generated anew each round.
+Every room except the hallway has exactly one hideout (a wardrobe, fridge, bed, bookcase, painting, coat
+rack, chest, haystack or beehive); the rest of the furniture only furnishes. Doors stay shut until a bear
+walks through and slam behind it, and a closed door hides whoever is behind it.
 
-**Doors.** Every doorway has a door that stays shut until a bear walks through and slams behind it,
-and a closed door hides whoever is behind it. A trap rigged in a doorway falls on whoever opens the door
-next, and a jump does not help.
-
-**Searching and rigging.** 🔍 searches the piece you stand next to, and each piece is rummaged its own
-way. A with a trap selected hides the trap inside instead, so whoever opens it next gets the surprise.
-A piece can hold items, a trap, both, or nothing at all.
-Floor traps hide among two identical patches of earth and leaves, and **B** jumps over whatever is
-underfoot.
+**Two buttons.** B searches the hideout you stand next to, and A hides the selected trap in it, so
+whoever opens it next gets the surprise. Traps go nowhere else. A hideout can hold items, a trap, both,
+or nothing at all.
 
 **Keys.** There are only four, so they change hands: a fight won on points takes one key, and a
 knockout takes them all. Other bears show only along a clear line of
@@ -54,7 +49,6 @@ a flurry, and A A B a spinning kick.
 | Мыльный пузырь | Floats in a bubble for 3 s                                      | —                            |
 | Ведро мёда     | Hung over a door: golden, sticky and slowed                     | Зонтик                       |
 | Скользкий пол  | Slides until it smacks into a wall                              | Кеды                         |
-| Листья         | Three fake patches with no trap                                 | —                            |
 
 The world freezes for everyone while a capture cutscene plays, so watching never costs anyone time.
 

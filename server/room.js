@@ -11,7 +11,6 @@ import {
   CUTSCENE_MS,
   SAVE_CUTSCENE_MS,
   FURNITURE_RULES,
-  JUMP,
   KO_CUTSCENE_MS,
   KO,
   DOOR_CUTSCENE_MS,
@@ -26,11 +25,6 @@ import { createFight, stepFight, fightView } from './fight.js';
 
 // Two players face each other across a neutral zone; three or four fill zones in order.
 const SLOT_ORDER = { 2: [0, 3], 3: [0, 1, 2], 4: [0, 1, 2, 3] };
-
-// Every placed trap hides among identical disguise patches; leaves place patches alone.
-const MASKS_PER_TRAP = 2;
-const MASKS_PER_BLUFF = 3;
-const MASK_REACH = 3;
 
 // Shortens every phase for local testing; production leaves it unset.
 const PHASE_SCALE = Number(process.env.PHASE_SCALE ?? 1) || 1;
@@ -56,8 +50,6 @@ export class Room {
     this.maze = null;
     this.items = new Map();
     this.furniture = new Map();
-    this.doors = new Map();
-    this.traps = new Map();
     this.fights = new Map();
     this.cutscene = null;
     this.cutsceneQueue = [];
@@ -196,7 +188,6 @@ export class Room {
     this.maze = null;
     this.items.clear();
     this.furniture.clear();
-    this.traps.clear();
     this.fights.clear();
     this.cutscene = null;
     this.cutsceneQueue = [];
@@ -246,8 +237,6 @@ export class Room {
         stateUntil: 0,
         slowUntil: 0,
         speedUntil: 0,
-        jumpUntil: 0,
-        jumpReadyAt: 0,
         blindUntil: 0,
         confusedUntil: 0,
         wetUntil: 0,
@@ -269,10 +258,8 @@ export class Room {
       });
     });
     this.items.clear();
-    this.traps.clear();
     this.fights.clear();
     this.placeFurniture();
-    this.doors = new Map(this.maze.doors.map((d) => [`${d.x},${d.y}`, { ...d, rig: null }]));
     // One open phase from the first second, with no clock: the round ends only when a bear
     // carries all four keys out of the exit.
     this.phase = PHASE.HUNT;
@@ -344,7 +331,7 @@ export class Room {
     if (f.rig && f.rig.owner !== p.id) {
       const trap = { ...f.rig, x: f.x, y: f.y };
       f.rig = null;
-      this.applyTrap(p, trap, true);
+      this.applyTrap(p, trap);
       return;
     }
     const found = [];
@@ -528,19 +515,10 @@ export class Room {
         p.hp = PLAYER.maxHp;
         p.immuneUntil = g + KO.graceMs;
       }
-      if (p.state === 'pit') {
-        for (const [id, t] of this.traps) if (t.occupant === p.id) this.traps.delete(id);
-      }
       p.state = 'free';
       this.event({ kind: 'free', id: p.id });
     }
     if (p.state !== 'free') return;
-
-    if (bPressed && g >= p.jumpReadyAt) {
-      p.jumpUntil = g + JUMP.ms;
-      p.jumpReadyAt = g + JUMP.cooldownMs;
-      this.event({ kind: 'jump', id: p.id });
-    }
 
     let speed = PLAYER.speed;
     if (g < p.speedUntil) speed *= PICKUP.speedFactor;
@@ -557,13 +535,13 @@ export class Room {
       p.dir = Math.atan2(my, mx);
     }
 
-    if (sPressed) {
+    // Two buttons outside a fight: A hides a trap in a hideout, B searches one.
+    if (sPressed || bPressed) {
       this.startSearch(p);
       if (p.state === 'search') return;
     }
     if (aPressed) this.useItem(p);
     this.pickUp(p);
-    this.triggerTraps(p);
 
     if (this.phase === PHASE.ESCAPE && tileAt(this.maze, Math.floor(p.x), Math.floor(p.y)) === TILE.EXIT) {
       if (p.keys >= KEYS_NEEDED) this.finish(p, 'exit');
@@ -586,94 +564,18 @@ export class Room {
       this.event({ kind: 'hint', id: p.id, item: held.type, private: p.id });
       return;
     }
-    // Standing in a doorway, the trap goes over the door and falls on whoever opens it next.
-    const door = held.type === 'leaves' ? null : this.doors.get(`${Math.floor(p.x)},${Math.floor(p.y)}`);
-    if (door) {
-      if (door.rig) {
-        this.event({ kind: 'occupied', private: p.id });
-        return;
-      }
-      door.rig = { type: held.type === 'shovel' ? 'pit' : held.type, owner: p.id };
-      this.consume(p, p.sel);
-      this.event({ kind: 'placed', id: p.id, item: held.type, x: center(door.x), y: center(door.y), door: true });
+    const piece = this.nearFurniture(p);
+    if (!piece) {
+      this.event({ kind: 'needfurniture', private: p.id });
       return;
     }
-    const piece = held.type === 'leaves' ? null : this.nearFurniture(p);
-    if (piece) {
-      if (piece.rig) {
-        this.event({ kind: 'occupied', private: p.id });
-        return;
-      }
-      piece.rig = { type: held.type === 'shovel' ? 'pit' : held.type, owner: p.id };
-      this.consume(p, p.sel);
-      this.event({ kind: 'placed', id: p.id, item: held.type, x: piece.x, y: piece.y, furniture: true });
-      return;
-    }
-    const tx = Math.floor(p.x);
-    const ty = Math.floor(p.y);
-    if (tileAt(this.maze, tx, ty) !== TILE.FLOOR) return;
-    const x = center(tx);
-    const y = center(ty);
-    if (this.trapAt(x, y)) {
+    if (piece.rig) {
       this.event({ kind: 'occupied', private: p.id });
       return;
     }
-    const group = `g${this.nextId++}`;
-    const add = (type, at) => {
-      const id = `t${this.nextId++}`;
-      this.traps.set(id, { id, type, x: at.x, y: at.y, owner: p.id, group, occupant: null });
-    };
-    if (held.type === 'leaves') {
-      add('mask', { x, y });
-      for (const at of this.maskSpots(tx, ty, MASKS_PER_BLUFF - 1)) add('mask', at);
-    } else {
-      // The real trap is any of the patches, so watching where a bear stood gives nothing away.
-      const spots = [{ x, y }, ...this.maskSpots(tx, ty, MASKS_PER_TRAP)];
-      const real = Math.floor(this.rand() * spots.length);
-      spots.forEach((at, i) => add(i === real ? (held.type === 'shovel' ? 'pit' : held.type) : 'mask', at));
-    }
+    piece.rig = { type: held.type === 'shovel' ? 'pit' : held.type, owner: p.id };
     this.consume(p, p.sel);
-    this.event({ kind: 'placed', id: p.id, item: held.type, x, y });
-  }
-
-  trapAt(x, y) {
-    return [...this.traps.values()].some((t) => t.x === x && t.y === y);
-  }
-
-  // Free floor tiles a short walk away, so the real trap could be any of the patches.
-  maskSpots(tx, ty, count) {
-    const seen = new Set([`${tx},${ty}`]);
-    const found = [];
-    let ring = [{ x: tx, y: ty }];
-    for (let depth = 1; depth <= MASK_REACH && found.length < count; depth++) {
-      const next = [];
-      for (const c of ring) {
-        for (const [dx, dy] of [
-          [1, 0],
-          [-1, 0],
-          [0, 1],
-          [0, -1],
-        ]) {
-          const n = { x: c.x + dx, y: c.y + dy };
-          const key = `${n.x},${n.y}`;
-          if (seen.has(key) || tileAt(this.maze, n.x, n.y) !== TILE.FLOOR) continue;
-          seen.add(key);
-          next.push(n);
-        }
-      }
-      const free = next.filter((n) => !this.trapAt(center(n.x), center(n.y)));
-      for (let i = free.length - 1; i > 0; i--) {
-        const j = Math.floor(this.rand() * (i + 1));
-        [free[i], free[j]] = [free[j], free[i]];
-      }
-      for (const n of free.slice(0, count - found.length)) found.push({ x: center(n.x), y: center(n.y) });
-      ring = next;
-    }
-    return found;
-  }
-
-  dropGroup(group) {
-    for (const [id, t] of this.traps) if (t.group === group && t.type === 'mask') this.traps.delete(id);
+    this.event({ kind: 'placed', id: p.id, item: held.type, x: piece.x, y: piece.y, furniture: true });
   }
 
   consume(p, index) {
@@ -703,39 +605,14 @@ export class Room {
     }
   }
 
-  triggerTraps(p) {
-    const door = this.doors.get(`${Math.floor(p.x)},${Math.floor(p.y)}`);
-    if (door?.rig && door.rig.owner !== p.id) {
-      const trap = { ...door.rig, x: center(door.x), y: center(door.y) };
-      door.rig = null;
-      this.applyTrap(p, trap, 'door');
-      return;
-    }
-    // A bear in the air clears whatever is under it.
-    if (this.g < p.jumpUntil) return;
-    for (const [id, t] of this.traps) {
-      if (t.owner === p.id || t.occupant || dist(p, t) > TRAP.triggerRadius) continue;
-      if (t.type === 'mask') {
-        this.traps.delete(id);
-        this.say(p, 'decoy');
-        continue;
-      }
-      this.dropGroup(t.group);
-      if (t.type !== 'pit') this.traps.delete(id);
-      this.applyTrap(p, t, false);
-      return;
-    }
-  }
-
-  // One trap going off on one bear, whether it lay on the floor or hid in furniture.
-  applyTrap(p, t, fromFurniture) {
+  // One trap going off on the bear that opened its hideout.
+  applyTrap(p, t) {
     const g = this.g;
     const owner = this.players.get(t.owner);
     const counter = COUNTERS[t.type];
     const held = counter ? p.inv.findIndex((i) => i.type === counter) : -1;
     if (held >= 0) {
       this.consume(p, held);
-      if (t.type === 'pit') this.traps.delete(t.id);
       this.capture('saved', p, owner, SAVE_CUTSCENE_MS, { icon: ITEMS[counter].icon, trap: t.type });
       return;
     }
@@ -746,7 +623,6 @@ export class Room {
       if (ladder >= 0) this.consume(p, ladder);
       p.state = 'pit';
       p.stateUntil = g + (ladder >= 0 ? TRAP.pit.ladderMs : TRAP.pit.holdMs);
-      if (fromFurniture === false) t.occupant = p.id;
     } else if (t.type === 'banana') {
       const dir = p.input.mx || p.input.my ? Math.atan2(p.input.my, p.input.mx) : p.dir;
       p.state = 'slide';
@@ -795,7 +671,7 @@ export class Room {
       p.stateUntil = g + TRAP[t.type].holdMs;
     }
     p.hp -= TRAP[t.type].damage;
-    this.capture(t.type, p, owner, CUTSCENE_MS, { furniture: fromFurniture === true, door: fromFurniture === 'door' });
+    this.capture(t.type, p, owner, CUTSCENE_MS, { furniture: true });
     if (p.hp <= 0) this.knockOut(p, owner);
   }
 
@@ -860,7 +736,7 @@ export class Room {
 
   detectFights() {
     if (this.phase !== PHASE.HUNT && this.phase !== PHASE.ESCAPE) return;
-    const free = this.alivePlayers().filter((p) => p.state === 'free' && this.g >= p.immuneUntil && this.g >= p.jumpUntil);
+    const free = this.alivePlayers().filter((p) => p.state === 'free' && this.g >= p.immuneUntil);
     for (let i = 0; i < free.length; i++) {
       for (let j = i + 1; j < free.length; j++) {
         const a = free[i];
@@ -971,7 +847,6 @@ export class Room {
     } else {
       this.dropKit(p);
     }
-    for (const [id, t] of this.traps) if (t.occupant === p.id) this.traps.delete(id);
     this.capture('ko', p, by, KO_CUTSCENE_MS);
   }
 
@@ -1040,17 +915,6 @@ export class Room {
 
   // --- Snapshots ---------------------------------------------------------------------
 
-  viewFor(me) {
-    const spectator = !me.alive || this.phase === PHASE.OVER;
-    const traps = [];
-    for (const t of this.traps.values()) {
-      const base = { id: t.id, x: t.x, y: t.y, occupied: Boolean(t.occupant) };
-      if (t.owner === me.id || spectator) traps.push({ ...base, type: t.type, mine: t.owner === me.id });
-      else traps.push({ ...base, type: t.occupant ? 'pit' : 'mask' });
-    }
-    return traps;
-  }
-
   // Rigged furniture looks like any other; only its owner, or a bear who is out, sees the rig.
   furnitureFor(me) {
     const spectator = !me.alive || this.phase === PHASE.OVER;
@@ -1085,7 +949,6 @@ export class Room {
       left: Math.max(0, p.stateUntil - g),
       slow: g < p.slowUntil,
       fast: g < p.speedUntil,
-      air: Math.max(0, p.jumpUntil - g),
       blind: Math.max(0, p.blindUntil - g),
       conf: g < p.confusedUntil,
       wet: g < p.wetUntil,
@@ -1111,9 +974,7 @@ export class Room {
     for (const p of this.players.values()) {
       this.sendTo(p.id, {
         ...base,
-        traps: this.viewFor(p),
         furniture: this.furnitureFor(p),
-        doorRigs: [...this.doors.values()].filter((d) => d.rig && (d.rig.owner === p.id || !p.alive)).map((d) => [d.x, d.y, d.rig.type]),
         inv: p.inv,
         sel: p.sel,
         ev: events.filter((e) => !e.private || e.private === p.id),
