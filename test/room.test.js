@@ -71,8 +71,14 @@ test('two bears start in opposite zones, and every zone hides the same things in
   );
   assert.ok(byZone.every((z) => z === byZone[0]));
   assert.ok(byZone[0].includes('key'));
-  // Some pieces are left empty on purpose.
+  // Some pieces are left empty on purpose, and none holds more than one thing.
   assert.ok([...room.furniture.values()].some((f) => f.items.length === 0));
+  assert.ok([...room.furniture.values()].every((f) => f.items.length <= 1));
+  const before = [...room.furniture.values()].filter((f) => f.items.length).length;
+  room.refill();
+  const after = [...room.furniture.values()].filter((f) => f.items.length).length;
+  assert.equal(after, before + 4);
+  assert.ok([...room.furniture.values()].every((f) => f.items.length <= 1));
 });
 
 test('looks are cosmetic and sanitised', () => {

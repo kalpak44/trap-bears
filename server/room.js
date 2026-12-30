@@ -284,12 +284,12 @@ export class Room {
   placeFurniture() {
     this.furniture.clear();
     const spots = this.maze.furnitureSpots;
-    // One layout for every house: some pieces stay empty, others hold one item or several,
-    // and the key goes into a random piece, which may also hold other things.
-    const order = spots.map((_, i) => i).sort(() => this.rand() - 0.5);
-    const filled = order.slice(0, Math.max(1, Math.round(spots.length * (1 - EMPTY_SHARE))));
-    const layout = ZONE_LOADOUT.map(() => filled[Math.floor(this.rand() * filled.length)]);
-    const keySlot = Math.floor(this.rand() * spots.length);
+    // One layout for every house and at most one thing per hideout: the key in one, a
+    // different item in each of some others, and the rest left empty.
+    const order = this.shuffle(spots.map((_, i) => i));
+    const keySlot = order[0];
+    const filled = order.slice(1, Math.max(2, Math.round(spots.length * (1 - EMPTY_SHARE))));
+    const kinds = this.shuffle([...new Set(ZONE_LOADOUT)]);
     for (let zone = 0; zone < 4; zone++) {
       const pieces = spots.map((spot) => {
         const m = mirror(spot.x, spot.y, zone, this.maze.size);
@@ -299,7 +299,7 @@ export class Room {
         this.furniture.set(id, piece);
         return piece;
       });
-      layout.forEach((slot, i) => pieces[slot].items.push({ type: ZONE_LOADOUT[i] }));
+      filled.forEach((slot, i) => pieces[slot].items.push({ type: kinds[i % kinds.length] }));
       pieces[keySlot].items.push({ type: 'key' });
     }
   }
@@ -438,7 +438,29 @@ export class Room {
     this.flush();
   }
 
+  shuffle(list) {
+    const out = [...list];
+    for (let i = out.length - 1; i > 0; i--) {
+      const j = Math.floor(this.rand() * (i + 1));
+      [out[i], out[j]] = [out[j], out[i]];
+    }
+    return out;
+  }
+
+  // Every so often one empty hideout per house gets a new item: the same hideout and the same
+  // item in every house where it is empty, so searched rooms do not stay bare.
+  refill() {
+    const byZone = [0, 1, 2, 3].map((z) => [...this.furniture.values()].filter((f) => f.zone === z));
+    const empty = byZone[0].map((_, i) => i).filter((i) => byZone.some((pieces) => pieces[i]?.items.length === 0));
+    if (!empty.length) return;
+    const slot = empty[Math.floor(this.rand() * empty.length)];
+    const kinds = [...new Set(ZONE_LOADOUT)];
+    const type = kinds[Math.floor(this.rand() * kinds.length)];
+    for (const pieces of byZone) if (pieces[slot]?.items.length === 0) pieces[slot].items.push({ type });
+  }
+
   respawn() {
+    this.refill();
     const spot = this.maze.respawnSpots[Math.floor(this.rand() * this.maze.respawnSpots.length)];
     const type = RESPAWN_LOADOUT[Math.floor(this.rand() * RESPAWN_LOADOUT.length)];
     this.placeMirrored(type, spot);
