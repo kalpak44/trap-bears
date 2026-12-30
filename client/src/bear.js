@@ -336,6 +336,29 @@ export function animateBear(bear, t, speed, mode = 'walk') {
   } else if (mode === 'punch') {
     u.arms[1].rotation.x = -1.57;
     u.body.rotation.z = 0;
+  } else if (mode === 'kick') {
+    u.legs[1].rotation.x = -1.5;
+    u.legs[0].rotation.x = 0.2;
+    u.body.rotation.x = -0.25;
+    u.arms[0].rotation.z = -0.8;
+    u.arms[1].rotation.z = 0.8;
+  } else if (mode === 'airkick') {
+    u.legs[0].rotation.x = -1.3;
+    u.legs[1].rotation.x = -1.6;
+    u.body.rotation.x = -0.45;
+    u.arms[0].rotation.z = -1.6;
+    u.arms[1].rotation.z = 1.6;
+  } else if (mode === 'crouch') {
+    u.legs[0].rotation.x = -0.9;
+    u.legs[1].rotation.x = -0.9;
+    u.body.rotation.x = 0.35;
+    u.arms[0].rotation.x = -1.0;
+    u.arms[1].rotation.x = -1.0;
+  } else if (mode === 'hurt') {
+    u.body.rotation.x = -0.45;
+    u.head.rotation.z = Math.sin(t * 25) * 0.2;
+    u.arms[0].rotation.z = -1.0;
+    u.arms[1].rotation.z = 1.0;
   } else if (mode === 'dig') {
     const chop = Math.sin(t * 18);
     u.arms[0].rotation.x = -1.2 + chop * 0.9;

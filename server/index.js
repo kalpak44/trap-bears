@@ -66,23 +66,37 @@ const server = http.createServer((req, res) => {
 
 const wss = new WebSocketServer({ server, path: '/ws', maxPayload: MAX_MESSAGE_BYTES });
 
+const send = (ws, msg) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(msg));
+
+// Sockets on the home screen get the room list pushed whenever it changes, never polled,
+// so the list only redraws when something about it really changed.
+let lastList = '';
+function pushRooms(force) {
+  const list = JSON.stringify(rooms.list());
+  if (list === lastList && !force) return;
+  lastList = list;
+  for (const ws of wss.clients) if (!ws.state?.room) ws.readyState === ws.OPEN && ws.send(`{"t":"rooms","list":${list}}`);
+}
+setInterval(pushRooms, 500);
+
 wss.on('connection', (ws) => {
-  let hello = null;
-  let room = null;
-  let playerId = null;
+  const st = { hello: null, room: null, playerId: null };
+  ws.state = st;
+  send(ws, { t: 'rooms', list: rooms.list() });
 
   const bind = (target) => {
-    const res = target.join(hello.token, hello.name);
+    const res = target.join(st.hello.token, st.hello.name);
     if (res.error) {
-      ws.send(JSON.stringify({ t: 'error', msg: res.error }));
+      send(ws, { t: 'error', msg: res.error });
       return;
     }
-    room = target;
-    playerId = res.player.id;
-    const old = sockets.get(playerId);
+    st.room = target;
+    st.playerId = res.player.id;
+    const old = sockets.get(st.playerId);
     if (old && old !== ws) old.close();
-    sockets.set(playerId, ws);
-    room.resync(playerId);
+    sockets.set(st.playerId, ws);
+    target.resync(st.playerId);
+    pushRooms();
   };
 
   ws.on('message', (data) => {
@@ -95,30 +109,43 @@ wss.on('connection', (ws) => {
     if (!msg || typeof msg !== 'object') return;
     if (msg.t === 'hello') {
       if (typeof msg.token !== 'string' || msg.token.length < 8 || msg.token.length > 64) return;
-      hello = { token: msg.token, name: msg.name };
+      st.hello = { token: msg.token, name: msg.name };
       return;
     }
-    if (!hello) return;
-    if (msg.t === 'create' && !room) {
+    if (msg.t === 'delete') {
+      for (const id of rooms.remove(msg.code)) {
+        const other = sockets.get(id);
+        sockets.delete(id);
+        if (!other) continue;
+        other.state.room = null;
+        other.state.playerId = null;
+        send(other, { t: 'kicked', msg: 'Комнату удалили' });
+      }
+      pushRooms(true);
+      return;
+    }
+    if (!st.hello) return;
+    if (msg.t === 'create' && !st.room) {
       bind(rooms.create());
-    } else if (msg.t === 'join' && !room) {
+    } else if (msg.t === 'join' && !st.room) {
       const target = rooms.get(msg.code);
       if (target) bind(target);
-      else ws.send(JSON.stringify({ t: 'error', msg: 'Комната не найдена' }));
-    } else if (msg.t === 'leave' && room) {
-      room.leave(playerId);
-      sockets.delete(playerId);
-      room = null;
-      playerId = null;
-    } else if (room) {
-      room.handle(playerId, msg);
+      else send(ws, { t: 'error', msg: 'Комната не найдена' });
+    } else if (msg.t === 'leave' && st.room) {
+      st.room.leave(st.playerId);
+      sockets.delete(st.playerId);
+      st.room = null;
+      st.playerId = null;
+      pushRooms(true);
+    } else if (st.room) {
+      st.room.handle(st.playerId, msg);
     }
   });
 
   ws.on('close', () => {
-    if (room && sockets.get(playerId) === ws) {
-      sockets.delete(playerId);
-      room.leave(playerId);
+    if (st.room && sockets.get(st.playerId) === ws) {
+      sockets.delete(st.playerId);
+      st.room.leave(st.playerId);
     }
   });
 });

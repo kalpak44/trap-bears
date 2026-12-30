@@ -6,8 +6,12 @@ import { buildBear, animateBear } from './bear.js';
 import { buildItem, buildTrap, stars, bees, dustCloud, netCage, swatter, vacuum } from './props.js';
 
 const BEAR_SCALE = 0.42;
-const WALL_H = 0.9;
-const FOLLOW = new THREE.Vector3(0, 7.4, 2.6);
+// Hedges stay about bear height and the camera rides above them, so a hedge behind the
+// bear can never hide it; steeper than a shoulder camera for exactly that reason.
+const WALL_H = 0.8;
+const CAM_DIST = 1.9;
+const CAM_HEIGHT = 2.7;
+const CAM_LOOK_Y = 0.45;
 const CLOSE = new THREE.Vector3(0, 3.6, 2.7);
 const ease = (t) => 1 - (1 - Math.min(1, Math.max(0, t))) ** 3;
 
@@ -15,14 +19,17 @@ export class World {
   constructor(renderer) {
     this.renderer = renderer;
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#0d0818');
-    this.camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100);
+    this.scene.background = new THREE.Color('#8fd3ff');
+    // Fog fades the far corridors, so the maze still has to be explored to be known.
+    this.scene.fog = new THREE.Fog('#bfe6ff', 6, 16);
+    this.camera = new THREE.PerspectiveCamera(60, 1, 0.05, 100);
     this.camTarget = new THREE.Vector3();
-    this.scene.add(new THREE.HemisphereLight('#c9d4ff', '#4a3420', 1.1));
-    const sun = new THREE.DirectionalLight('#fff1d6', 0.9);
-    sun.position.set(4, 10, 6);
+    this.camYaw = 0;
+    this.scene.add(new THREE.HemisphereLight('#e8f4ff', '#5a7a3a', 1.5));
+    const sun = new THREE.DirectionalLight('#fff1d6', 1.1);
+    sun.position.set(6, 12, 4);
     this.scene.add(sun);
-    this.torch = new THREE.PointLight('#ffb35c', 9, 6, 1.4);
+    this.torch = new THREE.PointLight('#ffd08a', 2, 4, 1.4);
     this.scene.add(this.torch);
     this.players = new Map();
     this.items = new Map();
@@ -47,26 +54,57 @@ export class World {
 
     const walls = [];
     for (let y = 0; y < maze.size; y++) for (let x = 0; x < maze.size; x++) if (tileAt(maze, x, y) === TILE.WALL) walls.push([x, y]);
-    const sides = new THREE.MeshLambertMaterial({ color: '#5a3a22' });
-    const top = new THREE.MeshLambertMaterial({ color: '#9a7048' });
+    const sides = new THREE.MeshLambertMaterial({ map: hedgeTexture('#3f9a3a', '#2f7a2c') });
+    const top = new THREE.MeshLambertMaterial({ map: hedgeTexture('#63c653', '#4fae43') });
     const wallMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, WALL_H, 1), [sides, sides, top, sides, sides, sides], walls.length);
     const m = new THREE.Matrix4();
     const c = new THREE.Color();
+    this.wallIndex = new Map();
+    this.trimmed = new Set();
     walls.forEach(([x, y], i) => {
+      this.wallIndex.set(`${x},${y}`, i);
       m.makeTranslation(x + 0.5, WALL_H / 2, y + 0.5);
       wallMesh.setMatrixAt(i, m);
       const mid = maze.q - 1;
       const zone = x === mid || y === mid ? -1 : (x > mid ? 1 : 0) + (y > mid ? 2 : 0);
-      c.set(zone < 0 ? '#ffffff' : ZONE_COLORS[zone]).lerp(new THREE.Color('#ffffff'), 0.8);
+      c.set(zone < 0 ? '#ffffff' : ZONE_COLORS[zone]).lerp(new THREE.Color('#ffffff'), 0.86);
       wallMesh.setColorAt(i, c);
     });
     root.add(wallMesh);
+    this.wallMesh = wallMesh;
 
     this.gates = maze.gates.map((p) => this.fence(p, '#a8743a', '#6b4423'));
     this.centerGates = maze.centerGates.map((p) => this.fence(p, '#ff4d5e', '#ffffff'));
     this.exit = this.exitHatch(maze.exit);
 
     for (const r of roster) this.addPlayer(r);
+    // Start looking down the open corridor that leaves your corner.
+    const mine = roster.find((r) => r.id === me);
+    const spawn = maze.spawns[mine?.slot ?? 0];
+    const towards = [
+      [Math.sign(maze.size / 2 - spawn.x), 0],
+      [0, Math.sign(maze.size / 2 - spawn.y)],
+    ];
+    const open = towards.find(([dx, dy]) => tileAt(maze, spawn.x + dx, spawn.y + dy) !== TILE.WALL) ?? towards[0];
+    this.camYaw = Math.atan2(open[1], open[0]);
+  }
+
+  // Joystick is screen-relative: up runs away from the camera, right runs to its right.
+  inputToWorld(jx, jy) {
+    const fx = Math.cos(this.camYaw);
+    const fy = Math.sin(this.camYaw);
+    return { x: fx * -jy + -fy * jx, y: fy * -jy + fx * jx };
+  }
+
+  // The camera drifts round behind a running bear, but not when it runs back towards it.
+  steer(dir, dt) {
+    let diff = dir - this.camYaw;
+    diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+    if (Math.abs(diff) < 2.2) this.camYaw += diff * Math.min(1, dt * 1.6);
+  }
+
+  rotate(delta) {
+    this.camYaw += delta;
   }
 
   floor(maze) {
@@ -78,7 +116,7 @@ export class World {
     for (let y = 0; y < maze.size; y++) {
       for (let x = 0; x < maze.size; x++) {
         const zone = x === mid || y === mid ? -1 : (x > mid ? 1 : 0) + (y > mid ? 2 : 0);
-        const base = new THREE.Color(zone < 0 ? '#8a7f74' : ZONE_COLORS[zone]).lerp(new THREE.Color('#c9b18c'), 0.7);
+        const base = new THREE.Color(zone < 0 ? '#8a7f74' : ZONE_COLORS[zone]).lerp(new THREE.Color('#8fd36a'), 0.72);
         if ((x + y) % 2) base.offsetHSL(0, 0, 0.03);
         g.fillStyle = `#${base.getHexString()}`;
         g.fillRect(x * px, y * px, px, px);
@@ -594,8 +632,10 @@ export class World {
 
     // Camera: follow your bear, or fly to whatever the cutscene is about.
     const focus = this.players.get(spectateId ?? myId);
-    let target = focus?.cur ? new THREE.Vector3(focus.cur.x, 0, focus.cur.y) : new THREE.Vector3(this.maze.size / 2, 0, this.maze.size / 2);
-    let offset = FOLLOW;
+    let target = focus?.cur
+      ? new THREE.Vector3(focus.cur.x, CAM_LOOK_Y, focus.cur.y)
+      : new THREE.Vector3(this.maze.size / 2, 0, this.maze.size / 2);
+    let offset = focus?.cur ? this.chaseOffset() : new THREE.Vector3(0, 22, 8);
     if (c?.scene === 'gates') {
       target = new THREE.Vector3(this.maze.size / 2, 0, this.maze.size / 2);
       offset = new THREE.Vector3(0, 22, 8);
@@ -603,14 +643,48 @@ export class World {
       target = new THREE.Vector3(c.at.x, 0, c.at.y);
       offset = c.scene === 'door' ? new THREE.Vector3(0, 4.2 - Math.min(1, (now - c.start) / c.ms) * 1.2, 3.4) : CLOSE;
     }
-    this.camTarget.lerp(target, c ? 0.12 : 0.25);
+    this.camTarget.lerp(target, c ? 0.12 : 0.35);
     const want = this.camTarget.clone().add(offset);
-    this.camera.position.lerp(want, c ? 0.08 : 0.25);
+    this.camera.position.lerp(want, c ? 0.08 : 0.3);
     this.camera.lookAt(this.camTarget);
     if (focus?.cur) this.torch.position.set(focus.cur.x, 1.4, focus.cur.y);
 
+    this.trimHedges(c ? null : focus?.cur);
     this.renderer.render(this.scene, this.camera);
     this.updateTags(now);
+  }
+
+  // Hedges between the camera and the bear sink to a stub, so the bear is never hidden.
+  trimHedges(at) {
+    const want = new Set();
+    if (at) {
+      const cx = this.camera.position.x;
+      const cz = this.camera.position.z;
+      for (let k = 0.15; k < 0.95; k += 0.08) {
+        const x = Math.floor(cx + (at.x - cx) * k);
+        const y = Math.floor(cz + (at.y - cz) * k);
+        for (const key of [`${x},${y}`, `${x + 1},${y}`, `${x},${y + 1}`, `${x - 1},${y}`, `${x},${y - 1}`]) {
+          if (this.wallIndex.has(key) && Math.hypot(Number(key.split(',')[0]) + 0.5 - at.x, Number(key.split(',')[1]) + 0.5 - at.y) > 0.7)
+            want.add(key);
+        }
+      }
+    }
+    if (want.size === this.trimmed.size && [...want].every((k) => this.trimmed.has(k))) return;
+    const m = new THREE.Matrix4();
+    const set = (key, low) => {
+      const [x, y] = key.split(',').map(Number);
+      const h = low ? 0.12 : WALL_H;
+      m.makeScale(1, h / WALL_H, 1).setPosition(x + 0.5, h / 2, y + 0.5);
+      this.wallMesh.setMatrixAt(this.wallIndex.get(key), m);
+    };
+    for (const k of this.trimmed) if (!want.has(k)) set(k, false);
+    for (const k of want) if (!this.trimmed.has(k)) set(k, true);
+    this.trimmed = want;
+    this.wallMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  chaseOffset() {
+    return new THREE.Vector3(-Math.cos(this.camYaw) * CAM_DIST, CAM_HEIGHT - CAM_LOOK_Y, -Math.sin(this.camYaw) * CAM_DIST);
   }
 
   updateTags(now) {
@@ -618,7 +692,7 @@ export class World {
     const h = this.renderer.domElement.clientHeight;
     const v = new THREE.Vector3();
     for (const p of this.players.values()) {
-      const visible = p.g.visible && p.s && p.s.alive;
+      const visible = p.g.visible && p.s && p.s.alive && (p.r.id !== this.me || Boolean(this.cutscene));
       p.tag.style.display = visible ? '' : 'none';
       v.set(p.g.position.x, 0.95, p.g.position.z).project(this.camera);
       const x = (v.x * 0.5 + 0.5) * w;
@@ -642,7 +716,7 @@ export class World {
   resize(w, h) {
     this.camera.aspect = w / h;
     // Portrait phones would otherwise see a sliver of maze; widen the view instead.
-    this.camera.fov = w < h ? 60 : 42;
+    this.camera.fov = w < h ? 80 : 60;
     this.camera.updateProjectionMatrix();
   }
 
@@ -718,6 +792,25 @@ const BURST_LOOK = {
     gravity: 0.5,
   },
 };
+
+function hedgeTexture(a, b) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d');
+  g.fillStyle = a;
+  g.fillRect(0, 0, 64, 64);
+  for (let i = 0; i < 120; i++) {
+    g.fillStyle = i % 3 ? b : '#7ed66a';
+    const x = (i * 37) % 64;
+    const y = (i * 53) % 64;
+    g.beginPath();
+    g.arc(x, y, 3 + (i % 4), 0, Math.PI * 2);
+    g.fill();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
 
 function approach(v, goal, dt) {
   return v < goal ? Math.min(goal, v + dt) : Math.max(goal, v - dt);

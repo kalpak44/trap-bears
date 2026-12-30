@@ -35,6 +35,11 @@
         </div>
         <p id="home-error" class="error"></p>
       </div>
+      <div class="card rooms-card">
+        <h3>Комнаты</h3>
+        <ul id="rooms" class="rooms"></ul>
+        <p id="rooms-empty" class="hint">Пока никто не играет — создай игру!</p>
+      </div>
       <button id="rules-btn" class="btn-round btn-yellow" aria-label="Правила">?</button>
     </section>
 
@@ -97,10 +102,12 @@
           <button id="mute" class="btn-round btn-small-round" aria-label="Звук">🔊</button>
         </div>
       </div>
+      <canvas id="minimap" class="minimap"></canvas>
       <div id="tags"></div>
       <div id="joystick" class="joystick"><div class="stick"></div></div>
       <div id="inventory" class="inventory"></div>
       <div class="buttons">
+        <button id="btn-guard" class="pad pad-guard"><span>🛡</span><small>блок</small></button>
         <button id="btn-b" class="pad pad-b"><span>B</span><small id="b-label">прыжок</small></button>
         <button id="btn-a" class="pad pad-a"><span>A</span><small id="a-label">поставить</small></button>
       </div>

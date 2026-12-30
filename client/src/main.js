@@ -1,6 +1,6 @@
 import './style.css';
 import * as THREE from 'three';
-import { PHASE, PLAYER, PICKUP, TRAP, TICK_MS } from '../../shared/constants.js';
+import { PHASE, PLAYER, PICKUP, TRAP, TICK_MS, TILE } from '../../shared/constants.js';
 import { generateMaze } from '../../shared/maze.js';
 import { move } from '../../shared/physics.js';
 import { ITEMS } from '../../shared/items.js';
@@ -132,14 +132,14 @@ function thumbnail(look, slot) {
 function show(screen) {
   app.screen = screen;
   for (const id of ['home', 'lobby', 'hud', 'over', 'fight']) $(id).classList.toggle('hidden', !visibleOn(id, screen));
-  $('torch').classList.toggle('on', screen === 'game' && !app.fight);
+  document.body.classList.toggle('in-fight', screen === 'game' && Boolean(app.fight));
   for (const name of ['home', 'lobby', 'game', 'over']) document.body.classList.toggle(`on-${name}`, screen === name);
 }
 
 function visibleOn(id, screen) {
   if (id === 'home') return screen === 'home';
   if (id === 'lobby') return screen === 'lobby';
-  if (id === 'hud') return screen === 'game' && !app.fight;
+  if (id === 'hud') return screen === 'game';
   if (id === 'fight') return screen === 'game' && Boolean(app.fight);
   if (id === 'over') return screen === 'over';
   return false;
@@ -330,6 +330,56 @@ function toast(text, ms = 1800) {
   app.toastTimer = setTimeout(() => t.classList.remove('show'), ms);
 }
 
+// Rows are keyed by code and updated in place, so a refresh never makes the list blink.
+const PHASE_LABELS = {
+  lobby: 'ждут игроков',
+  countdown: 'вот-вот начнут',
+  gather: 'идёт игра',
+  hunt: 'идёт игра',
+  escape: 'идёт игра',
+  over: 'игра закончилась',
+};
+function renderRooms(list) {
+  const ul = $('rooms');
+  const seen = new Set();
+  for (const r of list) {
+    seen.add(r.code);
+    let li = ul.querySelector(`[data-code="${r.code}"]`);
+    if (!li) {
+      li = document.createElement('li');
+      li.className = 'room-row';
+      li.dataset.code = r.code;
+      li.innerHTML = '<span class="info"><b></b><span class="phase"></span><span class="who"></span></span>';
+      const join = document.createElement('button');
+      join.className = 'btn btn-blue join-room';
+      join.textContent = 'Войти';
+      join.onclick = () => {
+        $('code').value = r.code;
+        $('join').click();
+      };
+      const del = document.createElement('button');
+      del.className = 'btn btn-red';
+      del.textContent = '🗑';
+      del.setAttribute('aria-label', 'Удалить');
+      del.onclick = () => {
+        if (confirm(`Удалить комнату ${r.code}? Все игроки в ней выйдут.`)) net.send({ t: 'delete', code: r.code });
+      };
+      li.append(join, del);
+      ul.appendChild(li);
+    }
+    const text = (sel, v) => {
+      const el = li.querySelector(sel);
+      if (el.textContent !== v) el.textContent = v;
+    };
+    text('b', r.code);
+    text('.phase', `${PHASE_LABELS[r.phase] ?? ''} · ${r.players.length}/4`);
+    text('.who', r.players.join(', ') || 'пусто');
+    li.querySelector('.join-room').disabled = !r.open || r.full;
+  }
+  for (const li of [...ul.children]) if (!seen.has(li.dataset.code)) li.remove();
+  $('rooms-empty').classList.toggle('hidden', list.length > 0);
+}
+
 // --- Messages ------------------------------------------------------------------------
 
 function onMessage(m) {
@@ -372,10 +422,18 @@ function onMessage(m) {
       app.pred = null;
       app.over = null;
       world.build(app.maze, m.roster, m.you);
+      buildMinimap();
       show('game');
       break;
     case 'state':
       onState(m);
+      break;
+    case 'rooms':
+      renderRooms(m.list);
+      break;
+    case 'kicked':
+      leave();
+      $('home-error').textContent = m.msg;
       break;
     case 'ev':
       for (const e of m.list) onEvent(e);
@@ -404,14 +462,13 @@ function onState(s) {
   if (fight && !app.fight) {
     const foeId = fight.a === app.me ? fight.b : fight.a;
     const r = (id) => app.roster.find((x) => x.id === id);
-    fightScene.start(r(app.me).look, r(foeId).look, r(app.me).name, r(foeId).name);
+    fightScene.start(r(app.me).look, r(foeId).look, r(app.me).name, r(foeId).name, fight.a === app.me);
   }
   app.fight = fight ?? null;
   if (app.screen === 'game') show('game');
 
   if (s.phase !== prevPhase) {
     if (s.phase === PHASE.OVER) setTimeout(() => showOver(s), 1200);
-    $('torch').classList.toggle('wide', s.phase === PHASE.ESCAPE);
   }
   updateHud(s, me);
   pickMusic(s, me);
@@ -476,7 +533,6 @@ function onEvent(e) {
       if (e.by === app.me || e.to === app.me) audio.sfx(e.crit ? 'crit' : 'bonk');
       break;
     case 'blocked':
-    case 'guardbreak':
       fightScene.onEvent(e, app.me);
       audio.sfx('block');
       break;
@@ -541,8 +597,8 @@ function updateHud(s, me) {
     });
   }
   const held = s.inv[s.sel];
-  $('a-label').textContent = app.fight ? 'бац!' : !held ? 'помахать' : ITEMS[held.type].kind === 'trap' ? 'поставить' : 'что это?';
-  $('b-label').textContent = app.fight ? 'блок' : 'прыжок';
+  $('a-label').textContent = app.fight ? 'удар' : !held ? 'помахать' : ITEMS[held.type].kind === 'trap' ? 'поставить' : 'что это?';
+  $('b-label').textContent = app.fight ? 'пинок' : 'прыжок';
 }
 
 // Q and E switch items on a keyboard; on a phone the bag slots are tapped instead.
@@ -576,8 +632,9 @@ function frame(now) {
   if (app.screen === 'game' || app.screen === 'over') {
     if (s && app.pred && !s.frozen && (s.phase === PHASE.GATHER || s.phase === PHASE.HUNT || s.phase === PHASE.ESCAPE)) {
       const me = s.players.find((p) => p.id === app.me);
-      const v = controls.vector();
-      if (me?.state === 'free' && (v.x || v.y)) {
+      const v = moveVector();
+      if (me?.state === 'free' && (v.x || v.y) && !app.fight) {
+        world.steer(Math.atan2(v.y, v.x), dt);
         let speed = PLAYER.speed;
         if (me.fast) speed *= PICKUP.speedFactor;
         if (me.slow) speed *= TRAP.magnet.slowFactor;
@@ -590,8 +647,8 @@ function frame(now) {
     }
     if (now - app.lastInput >= TICK_MS) {
       app.lastInput = now;
-      const v = controls.vector();
-      net.send({ t: 'input', mx: round(v.x), my: round(v.y), a: controls.a, b: controls.b, bh: controls.bHeld });
+      const v = moveVector();
+      net.send({ t: 'input', mx: round(v.x), my: round(v.y), a: controls.a, b: controls.b, bh: controls.bHeld, gd: controls.guard });
     }
     if (app.fight && !world.cutscene) {
       fightScene.update(now, dt, app.fight, app.me, s.players);
@@ -602,6 +659,7 @@ function frame(now) {
         if (w) w.override = { y: 0, mode: 'dance', spin: 0, scaleY: 1, scale: 1 };
       }
       world.update(now, dt, s, app.me, winner ?? spectateTarget(s));
+      drawMinimap();
     }
   } else if (app.screen === 'lobby' || app.screen === 'home') {
     if (previewBear) {
@@ -620,6 +678,63 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+
+// In the maze the stick is camera-relative. In a fight it is left/right on screen, flipped
+// for the bear the server places on the right, so pushing right always walks right.
+function moveVector() {
+  const raw = controls.vector();
+  if (app.fight) return { x: raw.x * (app.fight.a === app.me ? 1 : -1), y: raw.y };
+  return world.inputToWorld(raw.x, raw.y);
+}
+
+// Dragging anywhere outside the controls turns the camera.
+let drag = null;
+canvas.addEventListener('pointerdown', (e) => {
+  if (app.screen !== 'game' || app.fight) return;
+  drag = { id: e.pointerId, x: e.clientX };
+  canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (!drag || e.pointerId !== drag.id) return;
+  world.rotate((e.clientX - drag.x) * 0.01);
+  drag.x = e.clientX;
+});
+for (const ev of ['pointerup', 'pointercancel']) canvas.addEventListener(ev, () => (drag = null));
+
+// The minimap: the maze drawn once per round, your bear and the exit on top of it.
+const mini = $('minimap');
+const miniBase = document.createElement('canvas');
+function buildMinimap() {
+  const m = app.maze;
+  const px = 5;
+  miniBase.width = miniBase.height = mini.width = mini.height = m.size * px;
+  const g = miniBase.getContext('2d');
+  for (let y = 0; y < m.size; y++) {
+    for (let x = 0; x < m.size; x++) {
+      const t = m.tiles[y * m.size + x];
+      g.fillStyle = t === TILE.WALL ? '#2f7a2c' : t === TILE.EXIT ? '#ffd23f' : t === TILE.FLOOR ? '#e8f4d0' : '#c08a4a';
+      g.fillRect(x * px, y * px, px, px);
+    }
+  }
+}
+function drawMinimap() {
+  if (!app.maze || !app.pred) return;
+  if (miniBase.width !== app.maze.size * 5) buildMinimap();
+  const g = mini.getContext('2d');
+  g.drawImage(miniBase, 0, 0);
+  const x = app.pred.x * 5;
+  const y = app.pred.y * 5;
+  g.fillStyle = '#ff4d5e';
+  g.beginPath();
+  g.arc(x, y, 4, 0, Math.PI * 2);
+  g.fill();
+  g.strokeStyle = '#1d1433';
+  g.lineWidth = 2;
+  g.beginPath();
+  g.moveTo(x, y);
+  g.lineTo(x + Math.cos(world.camYaw) * 9, y + Math.sin(world.camYaw) * 9);
+  g.stroke();
+}
 
 // A bear that is out watches whoever is still playing.
 function spectateTarget(s) {

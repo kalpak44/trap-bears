@@ -50,29 +50,35 @@ export class FightScene {
     this.pops = document.getElementById('f-pops');
   }
 
-  start(meLook, foeLook, meName, foeName) {
+  start(meLook, foeLook, meName, foeName, iAmA) {
     for (const b of [this.left, this.right]) if (b) this.scene.remove(b.root);
+    // The server's fighter `a` starts on the left; a `b` player sees the duel mirrored,
+    // so your own bear always begins on the left.
+    this.mirror = iAmA ? 1 : -1;
     this.left = this.fighter(meLook, -1);
     this.right = this.fighter(foeLook, 1);
     document.getElementById('f-name-a').textContent = meName;
     document.getElementById('f-name-b').textContent = foeName;
+    this.banner('БОЙ!', 1200);
+  }
+
+  banner(text, ms) {
     const banner = document.getElementById('f-banner');
-    banner.textContent = 'БОЙ!';
+    banner.textContent = text;
     banner.style.display = '';
     banner.style.animation = 'none';
     void banner.offsetWidth;
     banner.style.animation = '';
     clearTimeout(this.bannerTimer);
-    this.bannerTimer = setTimeout(() => (banner.style.display = 'none'), 1200);
+    this.bannerTimer = setTimeout(() => (banner.style.display = 'none'), ms);
   }
 
   fighter(look, side) {
     const root = new THREE.Group();
     const bear = buildBear(look);
-    bear.rotation.y = side < 0 ? Math.PI / 2 : -Math.PI / 2;
     bear.scale.setScalar(0.75);
     root.add(bear);
-    root.position.x = side * 1.1;
+    root.position.x = side * 1.5;
     const s = stars();
     s.position.y = 1.9;
     s.visible = false;
@@ -84,34 +90,38 @@ export class FightScene {
     shield.position.y = 0.9;
     shield.visible = false;
     root.add(shield);
+    const shadow = new THREE.Mesh(
+      new THREE.CircleGeometry(0.45, 16),
+      new THREE.MeshBasicMaterial({ color: '#000000', transparent: true, opacity: 0.25 }),
+    );
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.position.y = 0.01;
+    this.scene.add(shadow);
     this.scene.add(root);
-    return { root, bear, stars: s, shield, side, lunge: 0, recoil: 0 };
+    return { root, bear, stars: s, shield, shadow, side, lastX: root.position.x, speed: 0 };
   }
 
   onEvent(e, myId) {
     if (!this.left) return;
     const mine = (id) => id === myId;
     if (e.kind === 'hit') {
-      const attacker = mine(e.by) ? this.left : this.right;
       const victim = mine(e.to) ? this.left : this.right;
-      attacker.lunge = 1;
-      victim.recoil = 1;
-      this.pop(e.crit ? 'СУПЕР БАЦ!' : e.club ? 'БУМ!' : 'БАЦ!', victim, e.crit ? 'crit' : '');
+      const word = e.crit ? 'СУПЕР!' : e.move === 'airkick' ? 'ВЖУХ!' : e.move === 'kick' ? 'БУМ!' : 'БАЦ!';
+      this.pop(e.club ? `${word} 🏏` : word, victim, e.crit ? 'crit' : '');
     } else if (e.kind === 'blocked') {
-      const blocker = mine(e.by) ? this.left : this.right;
-      (mine(e.to) ? this.left : this.right).lunge = 0.6;
-      this.pop('БЛОК!', blocker, 'block');
-    } else if (e.kind === 'guardbreak') {
-      this.pop('Ой, руки устали!', mine(e.id) ? this.left : this.right, '');
+      this.pop('БЛОК!', mine(e.by) ? this.left : this.right, 'block');
     }
   }
 
   pop(text, who, cls) {
+    const v = who.root.position.clone();
+    v.y += 1.8;
+    v.project(this.camera);
     const el = document.createElement('div');
     el.className = `pow ${cls}`;
     el.textContent = text;
-    el.style.left = who.side < 0 ? '32%' : '68%';
-    el.style.top = '42%';
+    el.style.left = `${(v.x * 0.5 + 0.5) * 100}%`;
+    el.style.top = `${(-v.y * 0.5 + 0.5) * 100}%`;
     this.pops.appendChild(el);
     setTimeout(() => el.remove(), 800);
   }
@@ -119,27 +129,38 @@ export class FightScene {
   update(now, dt, fight, myId, players) {
     const foeId = fight.a === myId ? fight.b : fight.a;
     const t = now / 1000;
+    const k = 1 - Math.pow(0.0001, dt);
     for (const [f, id] of [
       [this.left, myId],
       [this.right, foeId],
     ]) {
-      const s = fight.s[id] ?? {};
+      const s = fight.s[id];
+      if (!s) continue;
+      const x = s.x * this.mirror;
+      f.root.position.x += (x - f.root.position.x) * k;
+      f.root.position.y += (s.y - f.root.position.y) * k;
+      f.shadow.position.x = f.root.position.x;
+      f.shadow.scale.setScalar(1 - Math.min(0.6, f.root.position.y * 0.3));
+      const moved = Math.abs(f.root.position.x - f.lastX) / Math.max(dt, 1e-3);
+      f.lastX = f.root.position.x;
+      f.speed += (Math.min(1, moved / 2.6) - f.speed) * 0.3;
+      f.bear.rotation.y = s.face * this.mirror > 0 ? Math.PI / 2 : -Math.PI / 2;
+
       let mode = 'walk';
-      if (s.block) mode = 'block';
-      else if (s.wind) mode = 'windup';
-      else if (f.lunge > 0.3) mode = 'punch';
-      animateBear(f.bear, t, 0.25, mode);
-      f.bear.userData.body.position.y = Math.abs(Math.sin(t * 6)) * 0.08;
-      f.lunge = Math.max(0, f.lunge - dt * 3);
-      f.recoil = Math.max(0, f.recoil - dt * 3);
-      f.root.position.x = f.side * (1.1 - f.lunge * 0.5 + f.recoil * 0.6);
-      f.root.rotation.z = f.side * f.recoil * 0.3;
-      f.stars.visible = s.stun || s.broken;
+      if (s.st) mode = 'hurt';
+      else if (s.act === 'punch') mode = s.at < 110 ? 'windup' : 'punch';
+      else if (s.act === 'kick') mode = s.at < 150 ? 'crouch' : 'kick';
+      else if (s.act === 'airkick') mode = 'airkick';
+      else if (s.bl) mode = 'block';
+      else if (s.cr) mode = 'crouch';
+      animateBear(f.bear, t, mode === 'walk' ? Math.max(0.15, f.speed) : 0, mode);
+      f.bear.scale.y = 0.75 * (s.cr ? 0.72 : 1);
+      f.stars.visible = s.st;
       for (const [i, st] of f.stars.children.entries()) {
         const a = t * 5 + (i / 3) * Math.PI * 2;
         st.position.set(Math.cos(a) * 0.4, 0, Math.sin(a) * 0.4);
       }
-      f.shield.visible = Boolean(s.block);
+      f.shield.visible = s.bl;
     }
     const hp = (id) => Math.max(0, (players.find((p) => p.id === id)?.hp ?? 0) / PLAYER.maxHp) * 100;
     document.getElementById('f-hp-a').style.width = `${hp(myId)}%`;
@@ -150,7 +171,7 @@ export class FightScene {
 
   resize(w, h) {
     this.camera.aspect = w / h;
-    this.camera.fov = w < h ? 70 : 40;
+    this.camera.fov = w < h ? 75 : 42;
     this.camera.updateProjectionMatrix();
   }
 }

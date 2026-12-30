@@ -65,17 +65,29 @@ export const GATES_CUTSCENE_MS = 2_600;
 // The escape phase opens with everyone watching the exit doors swing open.
 export const DOOR_CUTSCENE_MS = 4_200;
 
+// A side-view duel: joystick walks, jumps and crouches; A punches, B kicks, Блок guards.
 export const FIGHT = {
   startDistance: 0.7,
-  durationMs: 6_000,
-  attackCooldownMs: 550,
-  windupMs: 300,
-  damage: 8,
-  clubBonus: 6,
-  critChance: 0.15,
-  blockedStunMs: 400,
-  maxBlockMs: 1_500,
-  guardBreakMs: 1_000,
+  durationMs: 60_000,
+  arena: 4,
+  startGap: 3,
+  minGap: 0.6,
+  walkSpeed: 2.6,
+  jumpSpeed: 7,
+  gravity: 22,
+  stickThreshold: 0.5,
+  // A bear this high is over a ground kick.
+  airDodge: 0.5,
+  blockPush: 1.5,
+  bufferMs: 250,
+  blockedStunMs: 180,
+  critChance: 0.1,
+  clubBonus: 3,
+  moves: {
+    punch: { startup: 110, active: 100, recovery: 190, range: 1.0, damage: 5, hitstun: 320, knockback: 2.5 },
+    kick: { startup: 210, active: 120, recovery: 330, range: 1.3, damage: 8, hitstun: 430, knockback: 3.5 },
+    airkick: { startup: 90, active: 260, recovery: 120, range: 1.2, damage: 9, hitstun: 450, knockback: 4 },
+  },
   // Both bears are pushed apart and cannot fight again for this long.
   immunityMs: 3_500,
   loserStunMs: 2_000,

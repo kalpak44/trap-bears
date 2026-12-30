@@ -20,6 +20,7 @@ import { move, clampInput } from '../shared/physics.js';
 import { ITEMS, ZONE_LOADOUT, HUNT_LOADOUT, RESPAWN_LOADOUT } from '../shared/items.js';
 import { defaultLook, sanitizeLook } from '../shared/looks.js';
 import { LINES, caption } from './lines.js';
+import { createFight, stepFight, fightView } from './fight.js';
 
 // Two players face each other across a neutral zone; three or four fill zones in order.
 const SLOT_ORDER = { 2: [0, 3], 3: [0, 1, 2], 4: [0, 1, 2, 3] };
@@ -83,7 +84,7 @@ export class Room {
         connected: true,
         disconnectedAt: null,
         slot: -1,
-        input: { mx: 0, my: 0, a: 0, b: 0, bh: false },
+        input: { mx: 0, my: 0, a: 0, b: 0, bh: false, gd: false },
       };
       this.players.set(p.id, p);
       if (this.phase === PHASE.COUNTDOWN) this.phase = PHASE.LOBBY;
@@ -154,6 +155,7 @@ export class Room {
         if (Number.isInteger(msg.a)) p.input.a = msg.a;
         if (Number.isInteger(msg.b)) p.input.b = msg.b;
         p.input.bh = Boolean(msg.bh);
+        p.input.gd = Boolean(msg.gd);
         break;
       }
       case 'select':
@@ -328,7 +330,7 @@ export class Room {
 
     for (const p of this.players.values()) if (p.alive) this.stepPlayer(p, dt);
     this.detectFights();
-    for (const f of [...this.fights.values()]) this.stepFight(f);
+    for (const f of [...this.fights.values()]) this.stepFight(f, dt);
     this.checkWin();
     this.flush();
   }
@@ -368,7 +370,8 @@ export class Room {
     p.lastB = p.input.b;
 
     if (p.state === 'fight') {
-      p.fightPress = p.fightPress || aPressed;
+      p.press.punch ||= aPressed;
+      p.press.kick ||= bPressed;
       return;
     }
 
@@ -593,91 +596,54 @@ export class Room {
         if (a.state !== 'free' || b.state !== 'free') continue;
         if (dist(a, b) > FIGHT.startDistance) continue;
         const id = `f${this.nextId++}`;
-        const fighter = () => ({
-          nextAttackAt: 0,
-          pendingAt: null,
-          stunUntil: 0,
-          blockSince: null,
-          brokenUntil: 0,
-          dealt: 0,
-          blocking: false,
-        });
-        this.fights.set(id, { id, a: a.id, b: b.id, endsAt: this.g + FIGHT.durationMs, f: { [a.id]: fighter(), [b.id]: fighter() } });
+        this.fights.set(id, createFight(id, a, b, this.g));
         for (const p of [a, b]) {
           p.state = 'fight';
           p.fight = id;
-          p.fightPress = false;
+          p.press = {};
         }
         this.event({ kind: 'fight', a: a.id, b: b.id });
       }
     }
   }
 
-  stepFight(fight) {
-    const g = this.g;
+  stepFight(fight, dt) {
     const a = this.players.get(fight.a);
     const b = this.players.get(fight.b);
-    for (const me of [a, b]) {
-      const f = fight.f[me.id];
-      const canAct = g >= f.stunUntil;
-      f.blocking = me.input.bh && canAct && g >= f.brokenUntil && f.pendingAt === null;
-      if (f.blocking) {
-        f.blockSince ??= g;
-        if (g - f.blockSince > FIGHT.maxBlockMs) {
-          f.blocking = false;
-          f.blockSince = null;
-          f.brokenUntil = g + FIGHT.guardBreakMs;
-          this.event({ kind: 'guardbreak', id: me.id });
-        }
-      } else {
-        f.blockSince = null;
-      }
-      if (me.fightPress && canAct && !f.blocking && g >= f.nextAttackAt && f.pendingAt === null) {
-        f.pendingAt = g + FIGHT.windupMs;
-        f.nextAttackAt = g + FIGHT.attackCooldownMs;
-        this.event({ kind: 'windup', id: me.id });
-      }
-      me.fightPress = false;
-    }
-    for (const [me, foe] of [
-      [a, b],
-      [b, a],
-    ]) {
-      const f = fight.f[me.id];
-      if (f.pendingAt === null || g < f.pendingAt) continue;
-      f.pendingAt = null;
-      if (fight.f[foe.id].blocking) {
-        f.stunUntil = g + FIGHT.blockedStunMs;
-        this.event({ kind: 'blocked', by: foe.id, to: me.id });
+    const presses = { [a.id]: a.press, [b.id]: b.press };
+    const landed = stepFight(fight, this.players, presses, this.g, dt, this.rand);
+    a.press = {};
+    b.press = {};
+    for (const e of landed) {
+      if (e.kind === 'blocked') {
+        this.event(e);
         continue;
       }
-      let dmg = FIGHT.damage;
+      const me = this.players.get(e.by);
+      const foe = this.players.get(e.to);
+      let dmg = e.base;
       const club = me.inv.findIndex((i) => i.type === 'club');
       if (club >= 0) {
         dmg += FIGHT.clubBonus;
         if (--me.inv[club].uses <= 0) this.consume(me, club);
       }
-      const crit = this.rand() < FIGHT.critChance;
-      if (crit) dmg *= 2;
+      if (e.crit) dmg = Math.round(dmg * 1.5);
       const helmet = foe.inv.findIndex((i) => i.type === 'helmet');
       if (helmet >= 0) {
         dmg = Math.ceil(dmg / 2);
         if (--foe.inv[helmet].uses <= 0) this.consume(foe, helmet);
       }
       foe.hp -= dmg;
-      f.dealt += dmg;
-      this.event({ kind: 'hit', by: me.id, to: foe.id, dmg, crit, club: club >= 0 });
+      fight.f[me.id].dealt += dmg;
+      this.event({ kind: 'hit', by: me.id, to: foe.id, move: e.move, dmg, crit: e.crit, club: club >= 0 });
       if (foe.hp <= 0) {
         this.endFight(fight, foe);
         this.knockOut(foe, me);
         return;
       }
     }
-    if (g >= fight.endsAt) {
-      const da = fight.f[a.id].dealt;
-      const db = fight.f[b.id].dealt;
-      this.endFight(fight, da === db ? null : da < db ? a : b);
-    }
+    // On time, the bear with less health left is the one who goes home dizzy.
+    if (this.g >= fight.endsAt) this.endFight(fight, a.hp === b.hp ? null : a.hp < b.hp ? a : b);
   }
 
   endFight(fight, loser) {
@@ -805,18 +771,7 @@ export class Room {
       zone: zoneOf(this.maze, p.x, p.y),
     }));
     const items = [...this.items.values()].map((i) => [i.id, i.type, i.x, i.y]);
-    const fights = [...this.fights.values()].map((f) => ({
-      id: f.id,
-      a: f.a,
-      b: f.b,
-      left: Math.max(0, f.endsAt - g),
-      s: Object.fromEntries(
-        Object.entries(f.f).map(([id, x]) => [
-          id,
-          { wind: x.pendingAt !== null, stun: g < x.stunUntil, block: x.blocking, broken: g < x.brokenUntil },
-        ]),
-      ),
-    }));
+    const fights = [...this.fights.values()].map((f) => fightView(f, g));
     const base = {
       t: 'state',
       phase: this.phase,

@@ -1,5 +1,5 @@
 import { Room } from './room.js';
-import { TICK_MS, EMPTY_ROOM_MS } from '../shared/constants.js';
+import { TICK_MS, EMPTY_ROOM_MS, MAX_PLAYERS } from '../shared/constants.js';
 
 // No 0/O or 1/I, so a code read aloud across the room is typed correctly.
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -24,6 +24,25 @@ export class Rooms {
 
   get(code) {
     return typeof code === 'string' ? this.rooms.get(code.toUpperCase()) : undefined;
+  }
+
+  // What the home screen shows: every room, who is in it and whether it can be joined.
+  list() {
+    return [...this.rooms.values()].map((r) => ({
+      code: r.code,
+      phase: r.phase,
+      players: [...r.players.values()].filter((p) => p.connected).map((p) => p.name),
+      open: r.phase === 'lobby' || r.phase === 'countdown',
+      full: r.players.size >= MAX_PLAYERS,
+    }));
+  }
+
+  // Returns the player ids that were inside, so the caller can tell their sockets.
+  remove(code) {
+    const room = this.get(code);
+    if (!room) return [];
+    this.rooms.delete(room.code);
+    return [...room.players.keys()];
   }
 
   tick() {

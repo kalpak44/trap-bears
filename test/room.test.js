@@ -251,7 +251,7 @@ test('the vacuum appears with the hunt and blows a bear out unless a helmet save
   assert.equal(gone.alive, false);
 });
 
-test('bears that meet fight; bonks, blocks, clubs and helmets apply', () => {
+test('bears that meet fight a side-view duel: punches, crouches, blocks and kicks', () => {
   const { room, ids, toHunt, advance, p, sent } = setup(2);
   toHunt();
   const a = p(0);
@@ -260,45 +260,80 @@ test('bears that meet fight; bonks, blocks, clubs and helmets apply', () => {
   b.y = a.y;
   advance(50);
   assert.equal(a.state, 'fight');
-  assert.equal(room.fights.size, 1);
+  const fight = [...room.fights.values()][0];
+  assert.equal(fight.endsAt - fight.startedAt, FIGHT.durationMs);
+  const fa = fight.f[a.id];
+  const fb = fight.f[b.id];
 
-  a.inv = [{ type: 'club', uses: 1 }];
-  b.inv = [{ type: 'helmet', uses: 1 }];
+  // Walk in until in punch range.
+  room.handle(ids[0], { t: 'input', mx: 1, my: 0, a: 0, b: 0 });
+  advance(900);
+  room.handle(ids[0], { t: 'input', mx: 0, my: 0, a: 0, b: 0 });
+  advance(50);
+  assert.ok(fb.x - fa.x <= FIGHT.moves.punch.range);
+
   room.handle(ids[0], { t: 'input', mx: 0, my: 0, a: 1, b: 0 });
-  advance(FIGHT.windupMs + 100);
-  assert.equal(b.hp, PLAYER.maxHp - Math.ceil((FIGHT.damage + FIGHT.clubBonus) / 2));
-  assert.equal(a.inv.length, 0);
-  assert.equal(b.inv.length, 0);
+  advance(400);
+  assert.equal(b.hp, PLAYER.maxHp - FIGHT.moves.punch.damage);
 
-  room.handle(ids[1], { t: 'input', mx: 0, my: 0, a: 0, b: 0, bh: true });
+  // A crouching bear ducks under the punch.
+  advance(600);
+  fa.x = fb.x - 0.8;
+  room.handle(ids[1], { t: 'input', mx: 0, my: 1, a: 0, b: 0 });
   room.handle(ids[0], { t: 'input', mx: 0, my: 0, a: 2, b: 0 });
-  advance(FIGHT.attackCooldownMs + 100);
-  assert.equal(b.hp, PLAYER.maxHp - Math.ceil((FIGHT.damage + FIGHT.clubBonus) / 2));
+  advance(400);
+  assert.equal(b.hp, PLAYER.maxHp - FIGHT.moves.punch.damage);
 
-  advance(FIGHT.maxBlockMs + 200);
-  assert.ok(room.fights.values().next().value.f[b.id].brokenUntil > 0);
+  // A blocking bear takes nothing and pushes the attacker into a short stun.
+  fa.x = fb.x - 0.8;
+  room.handle(ids[1], { t: 'input', mx: 0, my: 0, a: 0, b: 0, gd: true });
+  room.handle(ids[0], { t: 'input', mx: 0, my: 0, a: 2, b: 1 });
+  advance(500);
+  assert.equal(b.hp, PLAYER.maxHp - FIGHT.moves.punch.damage);
+  const evs = sent.filter((x) => x.msg.t === 'state').flatMap((x) => x.msg.ev);
+  assert.ok(evs.some((e) => e.kind === 'blocked'));
 
-  advance(FIGHT.durationMs);
+  // A kick in the air is a flying kick, and a club adds to it.
+  advance(600);
+  room.handle(ids[1], { t: 'input', mx: 0, my: 0, a: 0, b: 0, gd: false });
+  fa.x = fb.x - 0.9;
+  a.inv = [{ type: 'club', uses: 1 }];
+  room.handle(ids[0], { t: 'input', mx: 0, my: -1, a: 2, b: 1 });
+  advance(100);
+  room.handle(ids[0], { t: 'input', mx: 0, my: 0, a: 2, b: 2 });
+  advance(500);
+  assert.equal(b.hp, PLAYER.maxHp - FIGHT.moves.punch.damage - FIGHT.moves.airkick.damage - FIGHT.clubBonus);
+  assert.equal(a.inv.length, 0);
+
+  const view = sent.filter((x) => x.msg.t === 'state').at(-1).msg.fights[0];
+  assert.equal(view.s[a.id].face, 1);
+
+  // On time, the bear with less health loses and is left dizzy.
+  fight.endsAt = room.g + 50;
+  advance(100);
+  assert.equal(b.state, 'stun');
   assert.equal(room.fights.size, 0);
   const ended = sent
-    .filter((s) => s.msg.t === 'state')
-    .flatMap((s) => s.msg.ev)
+    .filter((x) => x.msg.t === 'state')
+    .flatMap((x) => x.msg.ev)
     .find((e) => e.kind === 'fightEnd');
   assert.equal(ended.loser, b.id);
   assert.ok(a.immuneUntil > room.g);
 });
 
-test('a knockout ends the game when one bear is left', () => {
+test('a knockout in a fight ends the game when one bear is left', () => {
   const { room, ids, toHunt, advance, p, skipCutscenes } = setup(2);
   toHunt();
   const a = p(0);
   const b = p(1);
-  b.hp = 5;
+  b.hp = 3;
   b.x = a.x + 0.3;
   b.y = a.y;
   advance(50);
+  const fight = [...room.fights.values()][0];
+  fight.f[a.id].x = fight.f[b.id].x - 0.8;
   room.handle(ids[0], { t: 'input', mx: 0, my: 0, a: 1, b: 0 });
-  advance(FIGHT.windupMs + 100);
+  advance(400);
   assert.equal(b.alive, false);
   skipCutscenes();
   assert.equal(room.phase, PHASE.OVER);
