@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { TILE, PHASE, JUMP } from '../../shared/constants.js';
-import { tileAt } from '../../shared/maze.js';
+import { tileAt, roomAt, mirror } from '../../shared/maze.js';
 import { ZONE_COLORS } from '../../shared/looks.js';
 import { buildBear, animateBear } from './bear.js';
-import { buildItem, buildTrap, buildFurniture, stars, bees, dustCloud, netCage, swatter, vacuum } from './props.js';
-import { ITEMS } from '../../shared/items.js';
+import { buildItem, buildTrap, buildFurniture, buildDecor, stars, bees, dustCloud, netCage, swatter, vacuum } from './props.js';
+import { ITEMS, FURNITURE } from '../../shared/items.js';
+import { FURNITURE_RULES } from '../../shared/constants.js';
 
 const BEAR_SCALE = 0.42;
 // Hedges stay about bear height and the camera rides above them, so a hedge behind the
@@ -58,8 +59,8 @@ export class World {
 
     const walls = [];
     for (let y = 0; y < maze.size; y++) for (let x = 0; x < maze.size; x++) if (tileAt(maze, x, y) === TILE.WALL) walls.push([x, y]);
-    const sides = new THREE.MeshLambertMaterial({ map: hedgeTexture('#3f9a3a', '#2f7a2c') });
-    const top = new THREE.MeshLambertMaterial({ map: hedgeTexture('#63c653', '#4fae43') });
+    const sides = new THREE.MeshLambertMaterial({ map: plasterTexture() });
+    const top = new THREE.MeshLambertMaterial({ color: '#8a5a2b' });
     const wallMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, WALL_H, 1), [sides, sides, top, sides, sides, sides], walls.length);
     const m = new THREE.Matrix4();
     const c = new THREE.Color();
@@ -71,12 +72,13 @@ export class World {
       wallMesh.setMatrixAt(i, m);
       const mid = maze.q - 1;
       const zone = x === mid || y === mid ? -1 : (x > mid ? 1 : 0) + (y > mid ? 2 : 0);
-      c.set(zone < 0 ? '#ffffff' : ZONE_COLORS[zone]).lerp(new THREE.Color('#ffffff'), 0.86);
+      c.set(zone < 0 ? '#ffffff' : ZONE_COLORS[zone]).lerp(new THREE.Color('#ffffff'), 0.7);
       wallMesh.setColorAt(i, c);
     });
     root.add(wallMesh);
     this.wallMesh = wallMesh;
 
+    this.furnishRooms(maze);
     this.gates = maze.gates.map((p) => this.fence(p, '#a8743a', '#6b4423'));
     this.centerGates = maze.centerGates.map((p) => this.fence(p, '#ff4d5e', '#ffffff'));
     this.exit = this.exitHatch(maze.exit);
@@ -119,9 +121,10 @@ export class World {
     const mid = maze.q - 1;
     for (let y = 0; y < maze.size; y++) {
       for (let x = 0; x < maze.size; x++) {
-        const zone = x === mid || y === mid ? -1 : (x > mid ? 1 : 0) + (y > mid ? 2 : 0);
-        const base = new THREE.Color(zone < 0 ? '#8a7f74' : ZONE_COLORS[zone]).lerp(new THREE.Color('#8fd36a'), 0.72);
-        if ((x + y) % 2) base.offsetHSL(0, 0, 0.03);
+        const room = x === mid || y === mid ? null : roomAt(maze, x + 0.5, y + 0.5);
+        const look = FLOORS[room?.theme] ?? FLOORS.door;
+        const base = new THREE.Color(look[0]);
+        if (look[1] && (x + y) % 2) base.set(look[1]);
         g.fillStyle = `#${base.getHexString()}`;
         g.fillRect(x * px, y * px, px, px);
         g.strokeStyle = 'rgba(0,0,0,0.22)';
@@ -136,6 +139,38 @@ export class World {
     plane.rotation.x = -Math.PI / 2;
     plane.position.set(maze.size / 2, 0, maze.size / 2);
     return plane;
+  }
+
+  // Doorway posts where a room wall is open, and each room's decor, mirrored per zone.
+  furnishRooms(maze) {
+    const post = new THREE.BoxGeometry(0.12, WALL_H + 0.1, 0.12);
+    const wood = new THREE.MeshLambertMaterial({ color: '#7a4a22' });
+    const q = maze.q;
+    for (let y = 1; y < q - 1; y++) {
+      for (let x = 1; x < q - 1; x++) {
+        if (tileAt(maze, x, y) !== TILE.FLOOR || (x % 4 !== 0 && y % 4 !== 0)) continue;
+        const across = x % 4 === 0 ? [0, 1] : [1, 0];
+        for (let zone = 0; zone < 4; zone++) {
+          const m = mirror(x, y, zone, maze.size);
+          for (const s of [-0.44, 0.44]) {
+            const p = new THREE.Mesh(post, wood);
+            p.position.set(m.x + 0.5 + across[0] * s, (WALL_H + 0.1) / 2, m.y + 0.5 + across[1] * s);
+            this.root.add(p);
+          }
+        }
+      }
+    }
+    for (const r of maze.rooms) {
+      for (const kind of THEMES_DECOR[r.theme] ?? []) {
+        for (let zone = 0; zone < 4; zone++) {
+          const m = mirror(r.x0 + 1, r.y0 + 1, zone, maze.size);
+          const d = buildDecor(kind);
+          const corner = kind === 'armchair' || kind === 'crates';
+          d.position.set(m.x + 0.5 + (corner ? 0.6 : 0), 0, m.y + 0.5 + (corner ? 0.6 : 0));
+          this.root.add(d);
+        }
+      }
+    }
   }
 
   fence(p, a, b) {
@@ -267,12 +302,14 @@ export class World {
 
   // Furniture is built once per round; each snapshot only opens it or marks your rigs.
   syncFurniture(list, zoneColor) {
-    for (const [id, kind, x, y, open, rigMine] of list) {
+    for (const [id, kind, x, y, open, rigMine, wx, wy] of list) {
       let f = this.furniture.get(id);
       if (!f) {
         const g = buildFurniture(kind);
-        g.position.copy(this.againstHedge(x, y));
-        g.lookAt(x, 0, y);
+        // Backed against its wall and facing into the room; a painting hangs on the wall itself.
+        const back = kind === 'painting' ? 0.44 : 0.26;
+        g.position.set(x + wx * back, 0, y + wy * back);
+        g.rotation.y = Math.atan2(-wx, -wy);
         const ring = new THREE.Mesh(
           new THREE.RingGeometry(0.34, 0.42, 20),
           new THREE.MeshBasicMaterial({ color: zoneColor, transparent: true, opacity: 0.85, side: THREE.DoubleSide }),
@@ -281,7 +318,7 @@ export class World {
         ring.position.y = 0.03;
         g.add(ring);
         this.root.add(g);
-        f = { g, ring, x, y, open: false, shake: 0 };
+        f = { g, ring, x, y, kind, open: false, shake: 0, searchUntil: 0, nextBit: 0 };
         this.furniture.set(id, f);
       }
       f.ring.visible = rigMine;
@@ -289,24 +326,17 @@ export class World {
     }
   }
 
-  // Shifted towards a neighbouring hedge so the corridor stays clear to walk through.
-  againstHedge(x, y) {
-    const tx = Math.floor(x);
-    const ty = Math.floor(y);
-    for (const [dx, dy] of [
-      [0, -1],
-      [-1, 0],
-      [1, 0],
-      [0, 1],
-    ]) {
-      if (tileAt(this.maze, tx + dx, ty + dy) === TILE.WALL) return new THREE.Vector3(x + dx * 0.28, 0, y + dy * 0.28);
-    }
-    return new THREE.Vector3(x, 0, y);
-  }
-
   shakeFurniture(id) {
     const f = this.furniture.get(id);
-    if (f) f.shake = 1;
+    if (!f) return;
+    f.shake = 1;
+    f.searchUntil = performance.now() + FURNITURE_RULES.searchMs;
+  }
+
+  searchPose(at) {
+    const id = this.nearestFurniture(at, FURNITURE_RULES.reach + 0.2);
+    const kind = id && this.furniture.get(id).kind;
+    return kind === 'bed' ? 'crouch' : kind === 'painting' ? 'peek' : 'dig';
   }
 
   nearestFurniture(at, reach) {
@@ -411,9 +441,9 @@ export class World {
     });
   }
 
-  burst(x, y, kind) {
-    const look = BURST_LOOK[kind];
-    for (let i = 0; i < look.count; i++) {
+  burst(x, y, kind, share = 1) {
+    const look = BURST_LOOK[kind] ?? BURST_LOOK.puff;
+    for (let i = 0; i < Math.ceil(look.count * share); i++) {
       const m = new THREE.Mesh(look.geo, new THREE.MeshLambertMaterial({ color: look.colors[i % look.colors.length], transparent: true }));
       m.position.set(x, 0.15, y);
       const a = Math.random() * Math.PI * 2;
@@ -642,7 +672,7 @@ export class World {
       else if (s.state === 'honey') mode = 'wiggle';
       else if (s.state === 'swatter') scaleY = 0.3;
       else if (s.state === 'slide') spin = time * 18;
-      else if (s.state === 'search') mode = 'dig';
+      else if (s.state === 'search') mode = this.searchPose(p.cur);
       const air = (p.airEnd ?? 0) - now;
       if (air > 0) y += Math.sin(Math.PI * (1 - air / JUMP.ms)) * JUMP.height;
       if (p.action && now < p.action.until && s.state === 'free') mode = p.action.mode;
@@ -692,13 +722,22 @@ export class World {
     this.stepFx(dt);
     for (const f of this.furniture.values()) {
       const parts = f.g.userData.parts;
-      const target = f.open ? 1 : 0;
+      const searching = now < f.searchUntil;
+      // Each piece is rummaged its own way, and spills its own bits while it is.
+      if (searching && now >= f.nextBit) {
+        f.nextBit = now + 220;
+        this.burst(f.x, f.y, FURNITURE[f.kind]?.bits ?? 'puff', 0.35);
+      }
+      const target = f.open || (searching && f.kind !== 'painting') ? 1 : 0;
       f.openT = (f.openT ?? 0) + (target - (f.openT ?? 0)) * Math.min(1, dt * 6);
       if (parts.lid?.isGroup) parts.lid.rotation.x = -1.6 * f.openT;
       else if (parts.lid) parts.lid.scale.set(1, 1.3 - 0.8 * f.openT, 1);
       if (parts.door) parts.door.rotation.y = -1.8 * f.openT;
       f.shake = Math.max(0, f.shake - dt * 1.5);
-      f.g.rotation.z = Math.sin(time * 40) * 0.06 * f.shake;
+      if (parts.frame) parts.frame.rotation.z = searching ? 0.5 + Math.sin(time * 9) * 0.1 : parts.frame.rotation.z * 0.85;
+      if (parts.coats) parts.coats.rotation.y = searching ? Math.sin(time * 12) * 0.6 : 0;
+      if (parts.pillow) parts.pillow.position.y = 0.32 + (searching ? Math.abs(Math.sin(time * 10)) * 0.25 : 0);
+      if (!parts.frame) f.g.rotation.z = Math.sin(time * 40) * 0.05 * f.shake;
     }
     for (const g of this.items.values()) {
       g.userData.model.rotation.y = time * 2;
@@ -883,6 +922,62 @@ const BURST = {
 const cube = new THREE.BoxGeometry(0.07, 0.07, 0.07);
 const flake = new THREE.BoxGeometry(0.1, 0.02, 0.07);
 const BURST_LOOK = {
+  pop: { geo: cube, colors: ['#ffd23f', '#ff4d5e', '#3b8cff'], count: 8, speed: 1, up: 3, life: 0.8, gravity: 8 },
+  straw: {
+    geo: new THREE.BoxGeometry(0.02, 0.12, 0.02),
+    colors: ['#e8c34a', '#d4a72c'],
+    count: 10,
+    speed: 1.2,
+    up: 2.5,
+    life: 1,
+    gravity: 5,
+  },
+  clothes: {
+    geo: new THREE.BoxGeometry(0.14, 0.02, 0.12),
+    colors: ['#e8263b', '#3b8cff', '#ffd23f', '#4fd06b'],
+    count: 6,
+    speed: 1.4,
+    up: 2.8,
+    life: 1.1,
+    gravity: 6,
+  },
+  bees: {
+    geo: new THREE.BoxGeometry(0.06, 0.05, 0.08),
+    colors: ['#ffd23f', '#222222'],
+    count: 8,
+    speed: 1.6,
+    up: 1.2,
+    life: 1.2,
+    gravity: -0.5,
+  },
+  feathers: { geo: flake, colors: ['#ffffff', '#f4efe6'], count: 10, speed: 0.8, up: 2, life: 1.6, gravity: 1 },
+  books: {
+    geo: new THREE.BoxGeometry(0.08, 0.12, 0.03),
+    colors: ['#e8263b', '#3b8cff', '#4fd06b', '#8b5cf6'],
+    count: 5,
+    speed: 1.2,
+    up: 2.4,
+    life: 1,
+    gravity: 8,
+  },
+  mist: {
+    geo: new THREE.SphereGeometry(0.1, 6, 4),
+    colors: ['#dff6ff', '#bfe6ff'],
+    count: 6,
+    speed: 0.5,
+    up: 0.4,
+    life: 1.2,
+    gravity: -0.3,
+  },
+  dust: {
+    geo: new THREE.SphereGeometry(0.05, 6, 4),
+    colors: ['#d8cfc0', '#b9a78a'],
+    count: 6,
+    speed: 0.6,
+    up: 0.6,
+    life: 0.9,
+    gravity: 0.3,
+  },
   dirt: { geo: cube, colors: ['#6b4423', '#8a5a2b', '#4e3018'], count: 16, speed: 1.6, up: 3, life: 0.9, gravity: 9 },
   leaves: { geo: flake, colors: ['#e07a2a', '#c8452c', '#e8b13a', '#7fa83a'], count: 22, speed: 1.2, up: 4, life: 1.6, gravity: 3 },
   banana: { geo: flake, colors: ['#ffd84a', '#fff1a0'], count: 10, speed: 1.4, up: 2, life: 0.8, gravity: 8 },
@@ -916,20 +1011,36 @@ const BURST_LOOK = {
   },
 };
 
-function hedgeTexture(a, b) {
+// Floor per room theme: a colour, and a second one for a checkerboard.
+const FLOORS = {
+  hall: ['#c9a06a', '#bf9660'],
+  kitchen: ['#f4f1e8', '#c9d6e8'],
+  bedroom: ['#e8a7c0', null],
+  library: ['#a0703c', '#946634'],
+  garden: ['#8fd36a', '#86c962'],
+  storage: ['#b9a78a', '#ae9c80'],
+  door: ['#c9a06a', null],
+};
+const THEMES_DECOR = {
+  hall: ['rug'],
+  kitchen: ['table'],
+  bedroom: ['rug'],
+  library: ['armchair'],
+  garden: ['flowers'],
+  storage: ['crates'],
+};
+
+function plasterTexture() {
   const c = document.createElement('canvas');
   c.width = c.height = 64;
   const g = c.getContext('2d');
-  g.fillStyle = a;
+  g.fillStyle = '#f6ead2';
   g.fillRect(0, 0, 64, 64);
-  for (let i = 0; i < 120; i++) {
-    g.fillStyle = i % 3 ? b : '#7ed66a';
-    const x = (i * 37) % 64;
-    const y = (i * 53) % 64;
-    g.beginPath();
-    g.arc(x, y, 3 + (i % 4), 0, Math.PI * 2);
-    g.fill();
-  }
+  g.fillStyle = '#e9d9ba';
+  for (let i = 0; i < 40; i++) g.fillRect((i * 37) % 64, (i * 53) % 64, 3, 2);
+  // A skirting board along the bottom edge of every wall face.
+  g.fillStyle = '#9a6a3a';
+  g.fillRect(0, 54, 64, 10);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;

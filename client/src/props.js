@@ -392,6 +392,53 @@ export function buildFurniture(kind) {
     mesh(B(0.04, 0.08, 0.04), '#ffcc22', 0.42, 0.42, 0.03, door);
     g.add(door);
     parts.door = door;
+  } else if (kind === 'bed') {
+    mesh(B(0.56, 0.18, 0.8), '#8a5a2b', 0, 0.12, 0, g);
+    mesh(B(0.52, 0.1, 0.76), '#ffffff', 0, 0.24, 0, g);
+    const blanket = mesh(B(0.54, 0.06, 0.5), '#6f7ce0', 0, 0.3, 0.12, g);
+    const pillow = mesh(B(0.36, 0.08, 0.18), '#fff3d6', 0, 0.32, -0.26, g);
+    mesh(B(0.56, 0.4, 0.06), '#a06a33', 0, 0.3, -0.4, g);
+    parts.pillow = pillow;
+    parts.blanket = blanket;
+  } else if (kind === 'bookcase') {
+    mesh(B(0.56, 0.9, 0.26), '#7a4a22', 0, 0.45, 0, g);
+    const colors = ['#e8263b', '#3b8cff', '#4fd06b', '#ffd23f', '#8b5cf6', '#ff8a1f'];
+    for (let shelf = 0; shelf < 3; shelf++) {
+      for (let b = 0; b < 5; b++)
+        mesh(B(0.08, 0.2, 0.18), colors[(b + shelf) % colors.length], -0.2 + b * 0.1, 0.18 + shelf * 0.28, 0.05, g);
+    }
+  } else if (kind === 'fridge') {
+    mesh(B(0.48, 0.9, 0.4), '#e8eef4', 0, 0.45, 0, g);
+    const door = new THREE.Group();
+    door.position.set(-0.24, 0, 0.2);
+    mesh(B(0.48, 0.86, 0.04), '#f8fbff', 0.24, 0.45, 0, door);
+    mesh(B(0.04, 0.24, 0.05), '#9aa3ad', 0.42, 0.55, 0.03, door);
+    g.add(door);
+    parts.door = door;
+  } else if (kind === 'painting') {
+    const frame = new THREE.Group();
+    frame.position.y = 0.55;
+    mesh(B(0.5, 0.38, 0.04), '#c08a2a', 0, 0, 0, frame);
+    mesh(B(0.42, 0.3, 0.05), '#8fd3ff', 0, 0, 0.005, frame);
+    mesh(B(0.42, 0.12, 0.055), '#5ec24a', 0, -0.09, 0.006, frame);
+    mesh(new THREE.SphereGeometry(0.05, 8, 6), '#ffd23f', 0.12, 0.08, 0.03, frame);
+    g.add(frame);
+    parts.frame = frame;
+  } else if (kind === 'coatrack') {
+    mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.9, 6), '#7a4a22', 0, 0.45, 0, g);
+    mesh(new THREE.CylinderGeometry(0.16, 0.18, 0.04, 10), '#7a4a22', 0, 0.02, 0, g);
+    const coats = new THREE.Group();
+    coats.position.y = 0.82;
+    for (const [i, c] of ['#e8263b', '#3b8cff', '#ffd23f'].entries()) {
+      const coat = mesh(B(0.18, 0.34, 0.1), c, 0, -0.18, 0, null);
+      const hook = new THREE.Group();
+      hook.rotation.y = (i / 3) * Math.PI * 2;
+      coat.position.set(0, -0.18, 0.1);
+      hook.add(coat);
+      coats.add(hook);
+    }
+    g.add(coats);
+    parts.coats = coats;
   } else {
     for (let i = 0; i < 4; i++) {
       const ring = mesh(
@@ -407,6 +454,43 @@ export function buildFurniture(kind) {
     mesh(B(0.08, 0.05, 0.02), '#2b1a0a', 0, 0.08, 0.23, g);
   }
   g.userData = { kind, parts };
+  return g;
+}
+
+// Decor that only furnishes a room; nothing in it can be searched.
+export function buildDecor(kind) {
+  const g = new THREE.Group();
+  if (kind === 'rug') {
+    mesh(B(1.6, 0.02, 1.1), '#d94f6a', 0, 0.01, 0, g);
+    mesh(B(1.3, 0.025, 0.8), '#f4c24a', 0, 0.012, 0, g);
+  } else if (kind === 'table') {
+    mesh(B(0.7, 0.05, 0.5), '#a06a33', 0, 0.4, 0, g);
+    for (const [x, z] of [
+      [-0.3, -0.2],
+      [0.3, -0.2],
+      [-0.3, 0.2],
+      [0.3, 0.2],
+    ]) {
+      mesh(B(0.05, 0.4, 0.05), '#7a4a22', x, 0.2, z, g);
+    }
+    mesh(new THREE.CylinderGeometry(0.06, 0.05, 0.1, 8), '#ffffff', 0.1, 0.48, 0, g);
+  } else if (kind === 'armchair') {
+    mesh(B(0.5, 0.22, 0.5), '#5b3fc4', 0, 0.16, 0, g);
+    mesh(B(0.5, 0.4, 0.12), '#5b3fc4', 0, 0.35, -0.2, g);
+    for (const s of [-1, 1]) mesh(B(0.1, 0.18, 0.5), '#4a30a8', s * 0.22, 0.32, 0, g);
+  } else if (kind === 'flowers') {
+    const colors = ['#ff4d5e', '#ffd23f', '#ff8fd8', '#9fe6ff'];
+    for (let i = 0; i < 9; i++) {
+      const a = i * 2.4;
+      const r = 0.15 + (i % 3) * 0.18;
+      mesh(B(0.02, 0.2, 0.02), '#3fae4a', Math.cos(a) * r, 0.1, Math.sin(a) * r, g);
+      mesh(new THREE.SphereGeometry(0.06, 6, 4), colors[i % colors.length], Math.cos(a) * r, 0.22, Math.sin(a) * r, g);
+    }
+  } else if (kind === 'crates') {
+    mesh(B(0.36, 0.36, 0.36), '#b88a4a', 0, 0.18, 0, g);
+    mesh(B(0.3, 0.3, 0.3), '#a07a3c', 0.36, 0.15, 0.06, g);
+    mesh(B(0.26, 0.26, 0.26), '#c89a5a', 0.1, 0.49, 0.02, g);
+  }
   return g;
 }
 

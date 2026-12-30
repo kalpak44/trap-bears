@@ -58,7 +58,7 @@ test('the game needs two ready bears and starts after a countdown', () => {
   room.handle(player.id, { t: 'ready', ready: true });
   advance(PHASE_MS.countdown + 100);
   assert.equal(room.phase, PHASE.GATHER);
-  assert.equal(room.furniture.size, 4 * FURNITURE_RULES.perZone);
+  assert.equal(room.furniture.size, 4 * room.maze.furnitureSpots.length);
   assert.equal(room.join('token-new-xxxxx', 'Nope').error, 'Игра уже идёт');
 });
 

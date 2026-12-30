@@ -1,31 +1,43 @@
 # Мишки-ловушки
 
-A browser party game for phones: two to four bears in a mirrored maze, traps, pillow fights and a race
-to the exit. Every caption, voice line and button is in Russian.
+A browser party game for phones: two to four bears booby-trap each other's houses, rummage through the
+furniture, fight pillow duels and race to the exit. Every caption, voice line and button is in Russian.
 
 ## How a round goes
 
-1. **Сбор (gather).** Each bear is locked in its own zone, collecting items. Traps can already be set.
-2. **Охота (hunt).** The gates open and the bears roam every zone. Bears that meet start a fight.
-3. **Побег (escape).** The exit in the centre opens, and the first bear to reach it wins.
+1. **Сбор (gather).** Each bear is locked in its own house, searching furniture. Traps can already be set.
+2. **Охота (hunt).** The gates open and the bears roam every house. Bears that meet start a fight.
+3. **Побег (escape).** The exit in the centre opens, but only for a bear carrying the whole kit.
 
-A round also ends when only one bear is left. Every zone is a mirror image of the others and holds the
-same items in the same places, so no spawn has an advantage.
+A round also ends when only one bear is left. Every house is a mirror image of the others, with the
+same rooms, the same furniture and the same contents, so no spawn has an advantage.
 
-Each placed trap hides among two identical patches of earth and leaves, and only its owner knows which
-one is real. **B** jumps over whatever is underfoot, so you have to guess which patch to clear.
+**Houses.** Each zone is a 3×3 grid of themed rooms (hallway, kitchen, bedroom, library, bee garden,
+storeroom) joined by doorways, generated anew each round. Most items hide in the furniture: wardrobes,
+fridges, beds, bookcases, paintings, coat racks, chests, haystacks and beehives.
 
-| Item                                    | What it does                                                                   |
-| --------------------------------------- | ------------------------------------------------------------------------------ |
-| Лопата                                  | Pit: holds a bear 12 s, or 1.5 s with a ladder                                 |
-| Листья                                  | Three fake patches with no trap                                                |
-| Банан                                   | Slide, then dizzy                                                              |
-| Мёд                                     | Stuck in place 3 s                                                             |
-| Сетка                                   | Hung in a net 4 s                                                              |
-| Мухобойка                               | Swatted flat: damage and 2 s stun                                              |
-| Магнит                                  | Slowed for 8 s                                                                 |
-| Пылесос                                 | Out of the game, unless a pot helmet saves you. One per zone, from the hunt on |
-| Лестница, Подушка-дубина, Шлем-кастрюля | Passive: escape pits, hit harder, take half damage                             |
+**Searching and rigging.** 🔍 searches the piece you stand next to, and each piece is rummaged its own
+way. A with a trap selected hides the trap inside instead, so whoever opens it next gets the surprise.
+Floor traps hide among two identical patches of earth and leaves, and **B** jumps over whatever is
+underfoot.
+
+**The exit kit.** 🔑 key, 🗺️ map and 🏮 lantern. A house's kit parts can only be taken by the _other_
+bears. The winner of a fight takes one part from the loser, and a bear who is out drops all of theirs.
+A rival window in the corner shows the nearest other bear live.
+
+**Fights** are 60-second side-view duels: the stick walks, jumps and crouches, A punches, B kicks and
+🛡 blocks.
+
+| Trap      | Effect                                          | Counter                      |
+| --------- | ----------------------------------------------- | ---------------------------- |
+| Лопата    | Pit: held 12 s                                  | Лестница: out in 1.5 s       |
+| Банан     | Slide, then dizzy                               | Кеды                         |
+| Мёд       | Stuck in place 3 s                              | Губка                        |
+| Сетка     | Hung in a net 4 s                               | Ножницы                      |
+| Мухобойка | Swatted flat: damage and 2 s stun               | Зонтик                       |
+| Магнит    | Slowed for 8 s                                  | Резиновые сапоги             |
+| Пылесос   | Out of the game; one per house from the hunt on | Шлем-кастрюля: back to spawn |
+| Листья    | Three fake patches with no trap                 | —                            |
 
 The world freezes for everyone while a capture cutscene plays, so watching never costs anyone time.
 

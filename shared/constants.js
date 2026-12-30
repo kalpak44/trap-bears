@@ -67,7 +67,7 @@ export const DOOR_CUTSCENE_MS = 4_200;
 // A counter defusing a trap still gets its moment, but a shorter one.
 export const SAVE_CUTSCENE_MS = 1_800;
 
-export const FURNITURE_RULES = { perZone: 7, reach: 0.8, searchMs: 900 };
+export const FURNITURE_RULES = { reach: 0.8, searchMs: 1_100 };
 
 // A side-view duel: joystick walks, jumps and crouches; A punches, B kicks, Блок guards.
 export const FIGHT = {

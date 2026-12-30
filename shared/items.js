@@ -32,13 +32,18 @@ export const COUNTERS = { swatter: 'umbrella', net: 'scissors', honey: 'sponge',
 // The exit lets in only a bear carrying all three, and each zone's parts are for the others.
 export const KIT = ['key', 'map', 'lantern'];
 
+// `bits` names what flies out while a bear searches it.
 export const FURNITURE = {
-  chest: { label: 'Сундук' },
-  hay: { label: 'Стог сена' },
-  cupboard: { label: 'Шкаф' },
-  hive: { label: 'Улей' },
+  chest: { label: 'Сундук', bits: 'pop' },
+  hay: { label: 'Стог сена', bits: 'straw' },
+  cupboard: { label: 'Шкаф', bits: 'clothes' },
+  hive: { label: 'Улей', bits: 'bees' },
+  bed: { label: 'Кровать', bits: 'feathers' },
+  bookcase: { label: 'Книжный шкаф', bits: 'books' },
+  fridge: { label: 'Холодильник', bits: 'mist' },
+  painting: { label: 'Картина', bits: 'dust' },
+  coatrack: { label: 'Вешалка', bits: 'clothes' },
 };
-export const FURNITURE_KINDS = Object.keys(FURNITURE);
 
 // Each zone gets exactly this set, mirrored and hidden in the same furniture, so no player
 // starts with an advantage.

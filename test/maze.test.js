@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { generateMaze, tileAt, isPassable, zoneOf, mirror, encodeTiles, decodeTiles } from '../shared/maze.js';
+import { generateMaze, tileAt, isPassable, zoneOf, mirror, encodeTiles, decodeTiles, roomAt } from '../shared/maze.js';
 import { TILE, PHASE } from '../shared/constants.js';
 import { collides, move, clampInput } from '../shared/physics.js';
 
@@ -101,4 +101,14 @@ test('bears slide along walls and never enter them', () => {
   assert.deepEqual(move(m, start, 0, 0, 0.28, PHASE.GATHER), { x: 1.5, y: 1.5, blocked: false });
   assert.deepEqual(clampInput(3, 4), { x: 0.6, y: 0.8 });
   assert.deepEqual(clampInput(NaN, 0.5), { x: 0, y: 0.5 });
+});
+
+test('every zone is a house of themed rooms, and roomAt finds them through the mirror', () => {
+  const m = generateMaze(9);
+  assert.equal(m.rooms.length, 9);
+  assert.equal(roomAt(m, 1.5, 1.5).theme, 'hall');
+  assert.equal(roomAt(m, m.size - 1.5, m.size - 1.5).theme, 'hall');
+  assert.equal(roomAt(m, m.q - 0.5, 3.5), null);
+  assert.ok(m.furnitureSpots.length >= 8);
+  for (const f of m.furnitureSpots) assert.equal(tileAt(m, f.x + f.wall.x, f.y + f.wall.y), TILE.WALL);
 });

@@ -1059,3 +1059,27 @@ body.in-fight .pad-search,
 body.cine .pip {
   display: none !important;
 }
+
+.room-label {
+  position: absolute;
+  top: calc(80px + var(--safe-t));
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 20px;
+  font-weight: 900;
+  color: var(--white);
+  text-shadow:
+    0 2px 0 var(--ink),
+    2px 0 0 var(--ink),
+    -2px 0 0 var(--ink),
+    0 -2px 0 var(--ink);
+  opacity: 0;
+  transition: opacity 0.4s;
+  pointer-events: none;
+}
+.room-label.show {
+  opacity: 1;
+}
+body.in-fight .room-label {
+  display: none;
+}

@@ -359,6 +359,11 @@ export function animateBear(bear, t, speed, mode = 'walk') {
     u.head.rotation.z = Math.sin(t * 25) * 0.2;
     u.arms[0].rotation.z = -1.0;
     u.arms[1].rotation.z = 1.0;
+  } else if (mode === 'peek') {
+    u.arms[0].rotation.x = -2.6;
+    u.arms[1].rotation.x = -2.6;
+    u.head.rotation.z = Math.sin(t * 5) * 0.25;
+    u.body.position.y = 0.05 + Math.abs(Math.sin(t * 4)) * 0.05;
   } else if (mode === 'dig') {
     const chop = Math.sin(t * 18);
     u.arms[0].rotation.x = -1.2 + chop * 0.9;

@@ -19,7 +19,7 @@ import {
 } from '../shared/constants.js';
 import { generateMaze, mirror, tileAt, zoneOf } from '../shared/maze.js';
 import { move, clampInput } from '../shared/physics.js';
-import { ITEMS, ZONE_LOADOUT, HUNT_LOADOUT, RESPAWN_LOADOUT, COUNTERS, KIT, FURNITURE_KINDS } from '../shared/items.js';
+import { ITEMS, ZONE_LOADOUT, HUNT_LOADOUT, RESPAWN_LOADOUT, COUNTERS, KIT } from '../shared/items.js';
 import { defaultLook, sanitizeLook } from '../shared/looks.js';
 import { LINES, caption } from './lines.js';
 import { createFight, stepFight, fightView } from './fight.js';
@@ -284,12 +284,13 @@ export class Room {
   // The same furniture in the same spots in every zone, holding the same things.
   placeFurniture() {
     this.furniture.clear();
-    const spots = this.maze.itemSpots.slice(0, FURNITURE_RULES.perZone);
+    const spots = this.maze.furnitureSpots;
     for (let zone = 0; zone < 4; zone++) {
-      const pieces = spots.map((spot, i) => {
+      const pieces = spots.map((spot) => {
         const m = mirror(spot.x, spot.y, zone, this.maze.size);
         const id = `f${this.nextId++}`;
-        const piece = { id, kind: FURNITURE_KINDS[i % FURNITURE_KINDS.length], x: center(m.x), y: center(m.y), zone, items: [], rig: null };
+        const wall = { x: zone & 1 ? -spot.wall.x : spot.wall.x, y: zone & 2 ? -spot.wall.y : spot.wall.y };
+        const piece = { id, kind: spot.kind, x: center(m.x), y: center(m.y), wall, zone, items: [], rig: null };
         this.furniture.set(id, piece);
         return piece;
       });
@@ -431,7 +432,7 @@ export class Room {
       this.phase = PHASE.HUNT;
       this.phaseEndsAt = this.g + phaseMs('hunt');
       this.queueScene({ kind: 'gates', caption: 'Ворота открыты! Время ловушек!', ms: GATES_CUTSCENE_MS });
-      HUNT_LOADOUT.forEach((type, i) => this.placeMirrored(type, this.maze.itemSpots[ZONE_LOADOUT.length + i]));
+      HUNT_LOADOUT.forEach((type, i) => this.placeMirrored(type, this.maze.huntSpots[i]));
       this.respawn();
     } else if (this.phase === PHASE.HUNT) {
       this.phase = PHASE.ESCAPE;
@@ -905,6 +906,8 @@ export class Room {
       f.y,
       f.items.length === 0 && !f.rig,
       Boolean(f.rig && (spectator || f.rig.owner === me.id)),
+      f.wall.x,
+      f.wall.y,
     ]);
   }
 

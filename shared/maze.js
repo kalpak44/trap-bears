@@ -2,10 +2,25 @@ import { QUADRANT, TILE, PHASE } from './constants.js';
 import { createRng } from './rng.js';
 
 // Zones are numbered by quadrant: 0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right.
-// One quadrant is generated and mirrored into the other three, so every zone has the same
-// paths, the same distance to the exit and the same items at the same spots.
+// One quadrant is generated as a house of 3×3 rooms and mirrored into the other three, so
+// every zone has the same rooms, the same furniture and the same walk to the exit.
 
-const BRAID_CHANCE = 0.18;
+const ROOM = 3;
+const ROOMS = 3;
+const STEP = ROOM + 1;
+const EXTRA_DOOR_CHANCE = 0.35;
+
+// Room themes: the floor they get, the furniture that can be searched and the decor that
+// only furnishes. The hallway is the spawn room and always comes first.
+export const THEMES = {
+  hall: { label: 'Прихожая', furniture: ['coatrack'], decor: ['rug'] },
+  kitchen: { label: 'Кухня', furniture: ['fridge', 'cupboard'], decor: ['table'] },
+  bedroom: { label: 'Спальня', furniture: ['bed', 'painting'], decor: ['rug'] },
+  library: { label: 'Библиотека', furniture: ['bookcase', 'painting'], decor: ['armchair'] },
+  garden: { label: 'Пасека', furniture: ['hive', 'hay'], decor: ['flowers'] },
+  storage: { label: 'Кладовка', furniture: ['chest', 'coatrack'], decor: ['crates'] },
+};
+const ROOM_THEMES = ['kitchen', 'bedroom', 'library', 'garden', 'storage', 'kitchen', 'bedroom', 'library'];
 
 export function mapSize(q = QUADRANT) {
   return 2 * q - 1;
@@ -18,58 +33,130 @@ export function mirror(x, y, zone, size) {
   };
 }
 
-function carveQuadrant(q, rng) {
+function buildHouse(q, rng) {
   const grid = Array.from({ length: q }, () => new Array(q).fill(TILE.WALL));
-  const stack = [[1, 1]];
-  grid[1][1] = TILE.FLOOR;
-  const dirs = [
-    [2, 0],
-    [-2, 0],
-    [0, 2],
-    [0, -2],
-  ];
+  const rooms = [];
+  for (let ry = 0; ry < ROOMS; ry++) {
+    for (let rx = 0; rx < ROOMS; rx++) {
+      const x0 = 1 + rx * STEP;
+      const y0 = 1 + ry * STEP;
+      for (let y = y0; y < y0 + ROOM; y++) for (let x = x0; x < x0 + ROOM; x++) grid[y][x] = TILE.FLOOR;
+      rooms.push({ rx, ry, x0, y0, x1: x0 + ROOM - 1, y1: y0 + ROOM - 1 });
+    }
+  }
+  const at = (rx, ry) => rooms[ry * ROOMS + rx];
+  const doors = new Set();
+  // A door sits somewhere along the shared wall, not always in the middle.
+  const open = (a, b) => {
+    const key = [a, b].map((r) => `${r.rx},${r.ry}`).join('|');
+    if (doors.has(key)) return;
+    doors.add(key);
+    const along = rng.int(ROOM);
+    if (a.ry === b.ry) grid[a.y0 + along][Math.max(a.x1, b.x1) - ROOM] = TILE.FLOOR;
+    else grid[Math.max(a.y1, b.y1) - ROOM][a.x0 + along] = TILE.FLOOR;
+  };
+  const neighbours = (r) =>
+    [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ]
+      .map(([dx, dy]) => [r.rx + dx, r.ry + dy])
+      .filter(([x, y]) => x >= 0 && y >= 0 && x < ROOMS && y < ROOMS)
+      .map(([x, y]) => at(x, y));
+
+  // Every room reachable, then a few extra doors so a chased bear has a way round.
+  const seen = new Set([rooms[0]]);
+  const stack = [rooms[0]];
   while (stack.length) {
-    const [x, y] = stack[stack.length - 1];
-    const open = rng
-      .shuffle(dirs)
-      .map(([dx, dy]) => [x + dx, y + dy, dx, dy])
-      .filter(([nx, ny]) => nx > 0 && ny > 0 && nx < q - 1 && ny < q - 1 && grid[ny][nx] === TILE.WALL);
-    if (!open.length) {
+    const r = stack[stack.length - 1];
+    const next = rng.shuffle(neighbours(r)).find((n) => !seen.has(n));
+    if (!next) {
       stack.pop();
       continue;
     }
-    const [nx, ny, dx, dy] = open[0];
-    grid[y + dy / 2][x + dx / 2] = TILE.FLOOR;
-    grid[ny][nx] = TILE.FLOOR;
-    stack.push([nx, ny]);
+    open(r, next);
+    seen.add(next);
+    stack.push(next);
   }
-  // Loops give a chased bear a way round a trap instead of a single dead-end corridor.
-  for (let y = 1; y < q - 1; y++) {
-    for (let x = 1; x < q - 1; x++) {
-      const between = (x % 2 === 1) !== (y % 2 === 1);
-      if (between && grid[y][x] === TILE.WALL && rng.next() < BRAID_CHANCE) grid[y][x] = TILE.FLOOR;
+  for (const r of rooms) for (const n of neighbours(r)) if (rng.next() < EXTRA_DOOR_CHANCE) open(r, n);
+
+  const themes = ['hall', ...rng.shuffle(ROOM_THEMES)];
+  rooms.forEach((r, i) => (r.theme = themes[i]));
+  return { grid, rooms };
+}
+
+// Searchable pieces stand on room tiles backed by a wall, never in front of a doorway.
+function placeFurniture(grid, rooms, rng) {
+  const spots = [];
+  const used = new Set();
+  for (const r of rooms) {
+    const edge = [];
+    for (let y = r.y0; y <= r.y1; y++) {
+      for (let x = r.x0; x <= r.x1; x++) {
+        for (const [dx, dy] of [
+          [0, -1],
+          [-1, 0],
+          [1, 0],
+          [0, 1],
+        ]) {
+          const wx = x + dx;
+          const wy = y + dy;
+          const outside = wx < r.x0 || wx > r.x1 || wy < r.y0 || wy > r.y1;
+          if (outside && grid[wy]?.[wx] === TILE.WALL && !nearDoor(grid, r, x, y)) edge.push({ x, y, wall: { x: dx, y: dy } });
+        }
+      }
+    }
+    const kinds = THEMES[r.theme].furniture;
+    for (const kind of kinds) {
+      const free = rng.shuffle(edge).find((e) => !used.has(`${e.x},${e.y}`));
+      if (!free) continue;
+      used.add(`${free.x},${free.y}`);
+      spots.push({ x: free.x, y: free.y, kind, wall: free.wall, room: `${r.rx},${r.ry}` });
     }
   }
-  return grid;
+  return spots;
+}
+
+function nearDoor(grid, r, x, y) {
+  for (const [dx, dy] of [
+    [0, -1],
+    [-1, 0],
+    [1, 0],
+    [0, 1],
+  ]) {
+    const nx = x + dx;
+    const ny = y + dy;
+    const outside = nx < r.x0 || nx > r.x1 || ny < r.y0 || ny > r.y1;
+    if (outside && grid[ny]?.[nx] !== undefined && grid[ny][nx] !== TILE.WALL) return true;
+  }
+  return false;
 }
 
 export function generateMaze(seed, q = QUADRANT) {
   const rng = createRng(seed);
   const size = mapSize(q);
   const mid = q - 1;
-  const quad = carveQuadrant(q, rng);
+  const { grid, rooms } = buildHouse(q, rng);
+  // Gates go into the plan before the furniture, so nothing stands in front of one.
+  const g = 1 + STEP + 1;
+  grid[g][mid] = TILE.GATE;
+  grid[mid][g] = TILE.GATE;
+  grid[mid - 1][mid] = TILE.CENTER_GATE;
+  grid[mid][mid - 1] = TILE.CENTER_GATE;
+  const furnitureSpots = placeFurniture(grid, rooms, rng);
   const tiles = new Uint8Array(size * size);
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const qx = x < q ? x : 2 * q - 2 - x;
       const qy = y < q ? y : 2 * q - 2 - y;
-      tiles[y * size + x] = quad[qy][qx];
+      tiles[y * size + x] = grid[qy][qx];
     }
   }
   const set = (x, y, t) => (tiles[y * size + x] = t);
 
-  // One gate on each of the four divider segments, on an odd row so a cell sits either side.
-  const g = 2 * Math.floor((q - 1) / 4) + 1;
+  // One gate on each of the four divider segments, into the middle room on that side.
   const gates = [
     { x: mid, y: g },
     { x: mid, y: size - 1 - g },
@@ -90,20 +177,24 @@ export function generateMaze(seed, q = QUADRANT) {
 
   const spawns = [0, 1, 2, 3].map((z) => mirror(1, 1, z, size));
 
-  // Item spots: cells in the generated quadrant, away from the spawn and the exit corner.
-  const cells = [];
-  for (let y = 1; y < q - 1; y += 2) {
-    for (let x = 1; x < q - 1; x += 2) {
-      if (x + y <= 4) continue;
-      if (x === q - 2 && y === q - 2) continue;
-      cells.push({ x, y });
-    }
-  }
-  const itemSpots = rng.shuffle(cells);
-  // Respawns go next to the dividers, the same walk from every spawn.
-  const respawnSpots = cells.filter((c) => c.x === q - 2 || c.y === q - 2);
+  // Room centres: where the vacuum appears, and respawns in rooms next to the dividers,
+  // the same walk from every spawn.
+  const centres = rooms.filter((r) => r.theme !== 'hall').map((r) => ({ x: r.x0 + 1, y: r.y0 + 1 }));
+  const respawnSpots = rooms.filter((r) => r.rx === ROOMS - 1 || r.ry === ROOMS - 1).map((r) => ({ x: r.x0 + 1, y: r.y0 + 1 }));
+  const huntSpots = rng.shuffle(centres);
 
-  return { seed, q, size, tiles, gates, centerGates, exit, spawns, itemSpots, respawnSpots };
+  return { seed, q, size, tiles, gates, centerGates, exit, spawns, rooms, furnitureSpots, huntSpots, respawnSpots };
+}
+
+// Which room of which zone a point is in, for the room-name label on the client.
+export function roomAt(maze, x, y) {
+  const tx = Math.floor(x);
+  const ty = Math.floor(y);
+  const mid = maze.q - 1;
+  if (tx === mid || ty === mid) return null;
+  const qx = tx < maze.q ? tx : 2 * maze.q - 2 - tx;
+  const qy = ty < maze.q ? ty : 2 * maze.q - 2 - ty;
+  return maze.rooms.find((r) => qx >= r.x0 && qx <= r.x1 && qy >= r.y0 && qy <= r.y1) ?? null;
 }
 
 export function tileAt(maze, x, y) {

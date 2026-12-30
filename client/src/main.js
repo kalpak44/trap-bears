@@ -1,7 +1,7 @@
 import './style.css';
 import * as THREE from 'three';
 import { PHASE, PLAYER, PICKUP, TRAP, TICK_MS, TILE, FURNITURE_RULES } from '../../shared/constants.js';
-import { generateMaze } from '../../shared/maze.js';
+import { generateMaze, roomAt, THEMES } from '../../shared/maze.js';
 import { move } from '../../shared/physics.js';
 import { ITEMS, KIT } from '../../shared/items.js';
 import { LOOK_OPTIONS, LOOK_SLOTS, randomLook } from '../../shared/looks.js';
@@ -711,6 +711,7 @@ function frame(now) {
       }
       world.update(now, dt, s, app.me, winner ?? spectateTarget(s));
       drawMinimap();
+      updateRoomLabel();
     }
   } else if (app.screen === 'lobby' || app.screen === 'home') {
     if (previewBear) {
@@ -768,6 +769,23 @@ function buildMinimap() {
     }
   }
 }
+// A room's name shows briefly whenever your bear walks into it.
+const ROOM_ICONS = { hall: '🚪', kitchen: '🍳', bedroom: '🛏️', library: '📚', garden: '🐝', storage: '📦' };
+let lastRoom = null;
+function updateRoomLabel() {
+  if (!app.maze || !app.pred) return;
+  const room = roomAt(app.maze, app.pred.x, app.pred.y);
+  const key = room ? `${room.rx},${room.ry},${Math.floor(app.pred.x / app.maze.q)},${Math.floor(app.pred.y / app.maze.q)}` : null;
+  if (key === lastRoom) return;
+  lastRoom = key;
+  if (!room) return;
+  const label = $('room-label');
+  label.textContent = `${ROOM_ICONS[room.theme]} ${THEMES[room.theme].label}`;
+  label.classList.add('show');
+  clearTimeout(app.roomTimer);
+  app.roomTimer = setTimeout(() => label.classList.remove('show'), 1600);
+}
+
 function drawMinimap() {
   if (!app.maze || !app.pred) return;
   if (miniBase.width !== app.maze.size * 5) buildMinimap();
