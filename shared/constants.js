@@ -73,6 +73,9 @@ export const TRAP = {
 // The whole world freezes while a capture cutscene plays, so nobody gains from watching it.
 export const CUTSCENE_MS = 2_400;
 export const KO_CUTSCENE_MS = 3_000;
+// Nobody is ever out: a knocked-out bear sees stars this long, then gets up with full health
+// and a moment in which nobody can start a fight with it.
+export const KO = { dizzyMs: 6_000, graceMs: 3_000 };
 export const GATES_CUTSCENE_MS = 2_600;
 // The escape phase opens with everyone watching the exit doors swing open.
 export const DOOR_CUTSCENE_MS = 4_200;

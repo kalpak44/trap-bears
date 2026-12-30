@@ -5,12 +5,13 @@ furniture, fight pillow duels and race to the exit. Every caption, voice line an
 
 ## How a round goes
 
-1. **Сбор (gather).** Each bear is locked in its own house, searching furniture. Traps can already be set.
-2. **Ищи 4 ключа (hunt).** The gates open and the bears roam every house looking for the four keys, one
-   hidden in each house. The moment one bear holds all four, the exit opens for a race to the centre.
+There is one phase and no clock. Every door is open from the start: bears search furniture, set traps
+and hunt for the four keys, one hidden in each house. The moment one bear holds all four, the exit in the
+centre opens, and the round ends when that bear gets there.
 
-A round also ends when only one bear is left. Every house is a mirror image of the others, with the
-same rooms, the same furniture and the same contents, so no spawn has an advantage.
+Nobody is ever out. A bear knocked out by a fight or a trap sees stars for a few seconds, spills its bag
+on the floor, and loses every key to whoever knocked it out (or drops them, with nobody to take them).
+Every house is a mirror image of the others, with the same rooms, furniture and contents.
 
 **Houses.** Each zone is a 3×3 grid of themed rooms (hallway, kitchen, bedroom, library, bee garden,
 storeroom) joined by doorways, generated anew each round. Most items hide in the furniture: wardrobes,
@@ -26,8 +27,8 @@ A piece can hold items, a trap, both, or nothing at all.
 Floor traps hide among two identical patches of earth and leaves, and **B** jumps over whatever is
 underfoot.
 
-**Keys.** There are only four, so they change hands: the winner of a fight takes one, and a bear who is
-out drops all of theirs. Out of time, the bear with the most keys wins. Other bears show only along a clear line of
+**Keys.** There are only four, so they change hands: a fight won on points takes one key, and a
+knockout takes them all. Other bears show only along a clear line of
 sight; a rival window in the corner is the one exception, showing the nearest other bear live.
 
 **Fights** are 60-second side-view duels: the stick walks, jumps and crouches, A punches, B kicks and
@@ -65,8 +66,6 @@ npm run dev        # server on :8080, Vite on :5173 with /ws proxied
 npm test           # rules and maze, with coverage thresholds
 npm run lint && npm run format:check
 ```
-
-`PHASE_SCALE=0.15 npm start` shortens every phase for testing.
 
 The server is authoritative: clients send joystick input, the server simulates at 20 Hz, and each player
 receives a snapshot filtered to what that bear may see. `shared/` holds the rules both sides run, and

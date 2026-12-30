@@ -13,7 +13,7 @@ import {
   FURNITURE_RULES,
   JUMP,
   KO_CUTSCENE_MS,
-  GATES_CUTSCENE_MS,
+  KO,
   DOOR_CUTSCENE_MS,
   DISCONNECT_GRACE_MS,
 } from '../shared/constants.js';
@@ -273,9 +273,12 @@ export class Room {
     this.fights.clear();
     this.placeFurniture();
     this.doors = new Map(this.maze.doors.map((d) => [`${d.x},${d.y}`, { ...d, rig: null }]));
-    this.phase = PHASE.GATHER;
-    this.phaseEndsAt = this.g + phaseMs('gather');
-    this.nextRespawnAt = Infinity;
+    // One open phase from the first second, with no clock: the round ends only when a bear
+    // carries all four keys out of the exit.
+    this.phase = PHASE.HUNT;
+    this.phaseEndsAt = Infinity;
+    HUNT_LOADOUT.forEach((type, i) => this.placeMirrored(type, this.maze.huntSpots[i]));
+    this.respawn();
     for (const p of list) this.sendStart(p);
     this.event({ kind: 'phase', phase: this.phase });
   }
@@ -371,7 +374,6 @@ export class Room {
     this.say(p, 'kit');
     if (this.phase === PHASE.HUNT) {
       this.phase = PHASE.ESCAPE;
-      this.phaseEndsAt = Math.max(this.phaseEndsAt, this.g + phaseMs('escape'));
       this.queueScene({ kind: 'door', caption: `Мишка ${p.name} нашёл все ${KEYS_NEEDED} ключа! Выход открыт!`, ms: DOOR_CUTSCENE_MS });
       this.event({ kind: 'phase', phase: this.phase });
     }
@@ -426,7 +428,6 @@ export class Room {
       return;
     }
 
-    if (g >= this.phaseEndsAt) this.advancePhase();
     if (!this.inGame()) {
       this.flush();
       return;
@@ -448,23 +449,6 @@ export class Room {
     for (const f of [...this.fights.values()]) this.stepFight(f, dt);
     this.checkWin();
     this.flush();
-  }
-
-  advancePhase() {
-    if (this.phase === PHASE.GATHER) {
-      this.phase = PHASE.HUNT;
-      this.phaseEndsAt = this.g + phaseMs('hunt');
-      this.queueScene({ kind: 'gates', caption: 'Ворота открыты! Время ловушек!', ms: GATES_CUTSCENE_MS });
-      HUNT_LOADOUT.forEach((type, i) => this.placeMirrored(type, this.maze.huntSpots[i]));
-      this.respawn();
-    } else {
-      // Out of time: most keys wins, then whoever is nearest the exit.
-      const exit = { x: center(this.maze.exit.x), y: center(this.maze.exit.y) };
-      const alive = this.alivePlayers().sort((a, b) => b.keys - a.keys || dist(a, exit) - dist(b, exit) || b.hp - a.hp);
-      this.finish(alive[0] ?? null, 'time');
-      return;
-    }
-    this.event({ kind: 'phase', phase: this.phase });
   }
 
   respawn() {
@@ -540,6 +524,10 @@ export class Room {
     }
 
     if (p.state !== 'free' && g >= p.stateUntil) {
+      if (p.state === 'ko') {
+        p.hp = PLAYER.maxHp;
+        p.immuneUntil = g + KO.graceMs;
+      }
       if (p.state === 'pit') {
         for (const [id, t] of this.traps) if (t.occupant === p.id) this.traps.delete(id);
       }
@@ -853,11 +841,12 @@ export class Room {
   vacuum(p, owner) {
     const helmet = p.inv.findIndex((i) => i.type === 'helmet');
     if (helmet < 0) {
-      p.alive = false;
-      p.hp = 0;
-      p.state = 'ko';
-      this.dropKit(p);
+      // Sucked up, blown out at home, and seeing stars like any other knockout.
       this.capture('vacuum', p, owner);
+      this.knockOut(p, owner);
+      const home = this.maze.spawns[p.slot];
+      p.x = center(home.x);
+      p.y = center(home.y);
       return;
     }
     this.consume(p, helmet);
@@ -965,13 +954,35 @@ export class Room {
 
   // --- Outcomes ----------------------------------------------------------------------
 
+  // Out cold for a while with stars overhead: the bag spills on the floor, and whoever did
+  // it takes every key. With nobody to take them, the keys fall on the floor too.
   knockOut(p, by) {
     p.hp = 0;
-    p.alive = false;
     p.state = 'ko';
-    this.dropKit(p);
+    p.stateUntil = this.g + KO.dizzyMs;
+    p.slide = p.skate = p.flight = null;
+    this.spill(p);
+    const winner = by && by !== p && by.alive ? by : null;
+    if (winner && p.keys > 0) {
+      const n = p.keys;
+      p.keys = 0;
+      for (let i = 0; i < n; i++) this.gainKey(winner);
+      this.event({ kind: 'keysTaken', from: p.id, to: winner.id, n });
+    } else {
+      this.dropKit(p);
+    }
     for (const [id, t] of this.traps) if (t.occupant === p.id) this.traps.delete(id);
     this.capture('ko', p, by, KO_CUTSCENE_MS);
+  }
+
+  spill(p) {
+    p.inv.forEach((it, i) => {
+      const a = (i / Math.max(1, p.inv.length)) * Math.PI * 2 + 0.4;
+      const id = `i${this.nextId++}`;
+      this.items.set(id, { id, type: it.type, x: p.x + Math.cos(a) * 0.3, y: p.y + Math.sin(a) * 0.3 });
+    });
+    p.inv = [];
+    p.sel = 0;
   }
 
   capture(kind, victim, owner, ms = CUTSCENE_MS, extra = {}) {
@@ -1090,7 +1101,7 @@ export class Room {
     const base = {
       t: 'state',
       phase: this.phase,
-      left: Math.max(0, this.phaseEndsAt - g),
+      left: Number.isFinite(this.phaseEndsAt) ? Math.max(0, this.phaseEndsAt - g) : null,
       frozen: Boolean(this.cutscene),
       players,
       items,

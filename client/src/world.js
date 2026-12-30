@@ -995,7 +995,7 @@ export class World {
       p.g.visible = !p.gone || Boolean(c && c.victim === p);
       p.seen = this.canSee(myId, p, c, state?.phase);
       if (!p.seen) p.g.visible = false;
-      p.stars.visible = s.state === 'stun' || s.state === 'swatter' || s.state === 'shocker';
+      p.stars.visible = s.state === 'stun' || s.state === 'swatter' || s.state === 'shocker' || s.state === 'ko';
       p.bees.visible = s.state === 'honey' || Boolean(o && c?.scene === 'honey');
       p.net.visible = s.state === 'net' && !o;
       p.dust.visible = Boolean(p.inFight) && !c;
@@ -1059,7 +1059,8 @@ export class World {
       const roll = o?.roll ?? 0;
       if (o?.dx) p.g.position.x += o.dx;
       if (o?.hide) p.bear.visible = false;
-      if (s.state === 'ko' && !(o && c?.scene === 'vacuum')) mode = 'ko';
+      // Knocked out means sitting dizzy with stars overhead until the bear gets up again.
+      if (s.state === 'ko' && !(o && c?.scene === 'vacuum')) mode = 'dizzy';
 
       if (mode === 'ko') {
         p.bear.rotation.x = -Math.PI / 2;

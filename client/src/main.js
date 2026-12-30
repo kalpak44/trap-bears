@@ -532,6 +532,10 @@ function onEvent(e) {
         toast('Пусто… 🕸️');
       }
       break;
+    case 'keysTaken':
+      if (e.from === app.me) toast(`Мишка ${name(e.to)} забрал твои ключи 🔑×${e.n}!`, 2500);
+      else if (e.to === app.me) toast(`Ты забрал ключи 🔑×${e.n}!`, 2500);
+      break;
     case 'dropped':
       if (e.id === app.me) toast(`От смеха выронил ${ITEMS[e.item].icon}!`);
       break;
@@ -571,7 +575,7 @@ function onEvent(e) {
       toast(`${ITEMS[e.item].icon} ${ITEMS[e.item].hint}`);
       break;
     case 'phase':
-      if (e.phase === PHASE.GATHER) toast('Собирай вещи в своей зоне!', 2500);
+      if (e.phase === PHASE.HUNT) toast('Обыскивай мебель, ставь ловушки и ищи 4 ключа!', 3000);
       break;
     case 'fight':
       if (e.a === app.me || e.b === app.me) audio.sfx('gong');
@@ -635,9 +639,9 @@ function updateHud(s, me) {
   $('hp-fill').style.width = `${pct}%`;
   $('hp-fill').classList.toggle('low', pct <= 30);
   $('phase-name').textContent = PHASE_NAMES[s.phase] ?? '';
-  const left = Math.ceil(s.left / 1000);
-  $('phase-timer').textContent = s.phase === PHASE.OVER ? '' : `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
-  document.querySelector('.phase').classList.toggle('urgent', left <= 10 && s.phase !== PHASE.OVER);
+  // There is no clock any more; the banner shows how many keys you hold instead.
+  $('phase-timer').textContent = s.phase === PHASE.OVER ? '' : `🔑 ${me.keys ?? 0}/${KEYS_NEEDED}`;
+  document.querySelector('.phase').classList.toggle('urgent', s.phase === PHASE.ESCAPE);
   $('spectate').classList.toggle('hidden', me.alive || s.phase === PHASE.OVER);
 
   const inv = $('inventory');

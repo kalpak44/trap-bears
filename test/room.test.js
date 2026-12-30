@@ -7,9 +7,9 @@ import {
   PHASE_MS,
   TRAP,
   CUTSCENE_MS,
+  KO,
   FURNITURE_RULES,
   JUMP,
-  GATES_CUTSCENE_MS,
   DOOR_CUTSCENE_MS,
   FIGHT,
   PLAYER,
@@ -38,11 +38,8 @@ function setup(count = 2) {
     for (const id of ids) room.handle(id, { t: 'ready', ready: true });
     advance(PHASE_MS.countdown + 100);
   };
-  const toHunt = () => {
-    start();
-    room.g = room.phaseEndsAt;
-    advance(GATES_CUTSCENE_MS + 100);
-  };
+  // The round opens straight into the hunt now; kept as a name the tests read well with.
+  const toHunt = start;
   return { room, ids, sent, advance, start, toHunt, p: (i) => room.players.get(ids[i]), skipCutscenes: () => advance(CUTSCENE_MS * 3) };
 }
 
@@ -57,7 +54,8 @@ test('the game needs two ready bears and starts after a countdown', () => {
   assert.equal(room.phase, PHASE.LOBBY);
   room.handle(player.id, { t: 'ready', ready: true });
   advance(PHASE_MS.countdown + 100);
-  assert.equal(room.phase, PHASE.GATHER);
+  assert.equal(room.phase, PHASE.HUNT);
+  assert.equal(room.phaseEndsAt, Infinity);
   assert.equal(room.furniture.size, 4 * room.maze.furnitureSpots.length);
   assert.equal(room.join('token-new-xxxxx', 'Nope').error, 'Игра уже идёт');
 });
@@ -276,13 +274,29 @@ test('keys are picked up, dropped on a knockout and stolen in a fight', () => {
   advance(50);
   assert.equal(a.keys, 1);
 
+  // A knockout by another bear hands that bear every key, and spills the bag.
+  a.inv = [{ type: 'club', uses: 5 }];
   room.knockOut(a, b);
   assert.equal(a.keys, 0);
+  assert.equal(b.keys, 1);
+  assert.equal(a.state, 'ko');
+  assert.equal(a.alive, true);
+  assert.equal(a.inv.length, 0);
+  assert.ok([...room.items.values()].some((i) => i.type === 'club'));
+  skipCutscenes();
+  advance(KO.dizzyMs);
+  assert.equal(a.state, 'free');
+  assert.equal(a.hp, PLAYER.maxHp);
+
+  // A knockout by a trap with nobody behind it drops the keys on the floor.
+  a.keys = 1;
+  room.knockOut(a, null);
   assert.equal([...room.items.values()].filter((i) => i.type === 'key').length, 1);
   skipCutscenes();
+  advance(KO.dizzyMs);
 
+  b.keys = 0;
   const fight = { id: 'f', a: b.id, b: p(0).id };
-  a.alive = true;
   a.keys = 2;
   room.fights.set('f', fight);
   room.endFight(fight, a);
@@ -434,9 +448,16 @@ test('the vacuum appears with the hunt and blows a bear out unless a helmet save
   assert.equal(saved.inv.length, 0);
   assert.deepEqual({ x: saved.x, y: saved.y }, spawn);
   skipCutscenes();
+  // Without a helmet the bear is blown home and sees stars, but stays in the game.
+  gone.keys = 1;
+  const home = { x: gone.x, y: gone.y };
+  gone.x += 2;
   room.traps.set('v2', { id: 'v2', type: 'vacuum', x: gone.x, y: gone.y, owner: owner.id, covered: false, occupant: null });
   advance(50);
-  assert.equal(gone.alive, false);
+  assert.equal(gone.alive, true);
+  assert.equal(gone.state, 'ko');
+  assert.deepEqual({ x: gone.x, y: gone.y }, home);
+  assert.equal(owner.keys, 1);
 });
 
 test('bears that meet fight a side-view duel: punches, crouches, blocks and kicks', () => {
@@ -509,12 +530,13 @@ test('bears that meet fight a side-view duel: punches, crouches, blocks and kick
   assert.ok(a.immuneUntil > room.g);
 });
 
-test('a knockout in a fight ends the game when one bear is left', () => {
+test('a knockout in a fight takes the keys but never ends the game', () => {
   const { room, ids, toHunt, advance, p, skipCutscenes } = setup(2);
   toHunt();
   const a = p(0);
   const b = p(1);
   b.hp = 3;
+  b.keys = 2;
   b.x = a.x + 0.3;
   b.y = a.y;
   advance(50);
@@ -522,13 +544,10 @@ test('a knockout in a fight ends the game when one bear is left', () => {
   fight.f[a.id].x = fight.f[b.id].x - 0.8;
   room.handle(ids[0], { t: 'input', mx: 0, my: 0, a: 1, b: 0 });
   advance(400);
-  assert.equal(b.alive, false);
+  assert.equal(b.state, 'ko');
+  assert.equal(a.keys, 2);
   skipCutscenes();
-  assert.equal(room.phase, PHASE.OVER);
-  assert.equal(room.winner, a.id);
-  room.handle(ids[0], { t: 'again' });
-  assert.equal(room.phase, PHASE.LOBBY);
-  assert.equal(a.ready, false);
+  assert.equal(room.phase, PHASE.HUNT);
 });
 
 test('the fourth key opens the exit, and its holder wins by reaching it', () => {
@@ -561,19 +580,6 @@ test('the fourth key opens the exit, and its holder wins by reaching it', () => 
   assert.equal(room.winner, runner.id);
 });
 
-test('when time runs out, most keys wins, then whoever is nearest the exit', () => {
-  const { room, toHunt, advance, p } = setup(3);
-  toHunt();
-  p(0).keys = 1;
-  p(1).keys = 1;
-  p(1).x = room.maze.exit.x - 1.5;
-  p(1).y = room.maze.exit.y + 0.5;
-  room.g = room.phaseEndsAt;
-  advance(50);
-  assert.equal(room.phase, PHASE.OVER);
-  assert.equal(room.winner, p(1).id);
-});
-
 test('a bear that disconnects mid-game can return, or is eliminated after the grace period', () => {
   const { room, ids, toHunt, advance, p } = setup(3);
   toHunt();
@@ -602,5 +608,5 @@ test('the registry hands out codes and drops rooms left empty', () => {
 
 test('captions keep names in the nominative', () => {
   assert.equal(caption('pit', 'Маша', 'Петя'), 'Мишка Маша упал в яму игрока Петя!');
-  assert.equal(caption('ko', 'Маша', null), 'Мишка Маша уснул!');
+  assert.equal(caption('ko', 'Маша', null), 'Мишка Маша видит звёздочки!');
 });
