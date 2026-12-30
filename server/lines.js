@@ -8,7 +8,9 @@ export const LINES = {
   swatter: ['Шлёп! Ой-ой…', 'Я блинчик!'],
   magnet: ['Ой, меня тянет!', 'Ноги не идут!'],
   vacuum: ['Уууууу-ух!', 'Пока-а-а-а!'],
-  saved: ['Фух, шлем спас!'],
+  saved: ['Ха! Не поймаешь!', 'Я подготовился!'],
+  kit: ['Ура, у меня всё есть!'],
+  needkit: ['Ой, чего-то не хватает…'],
   ko: ['Хр-р-р… Я посплю…', 'Всё, я устал…'],
   decoy: ['Фух!', 'Просто листики…'],
   wave: ['Хе-хе!', 'Приве-е-ет!'],
@@ -23,11 +25,16 @@ const CAPTIONS = {
   swatter: ['Мишка {v} получил мухобойкой!', 'Мишка {v} получил мухобойкой игрока {o}!'],
   magnet: ['Мишка {v} прилип к магниту!', 'Мишка {v} прилип к магниту игрока {o}!'],
   vacuum: ['Мишка {v} вылетел из игры!', 'Пылесос игрока {o} выдул мишку {v}!'],
-  saved: ['Шлем спас мишку {v} от пылесоса!', 'Шлем спас мишку {v} от пылесоса игрока {o}!'],
+  saved: ['Мишка {v} не попался! {i}', 'Ловушка игрока {o} не сработала! {i}'],
   ko: ['Мишка {v} уснул!', 'Мишка {v} уснул! Постарался {o}'],
 };
 
-export function caption(kind, victim, owner) {
+// A trap hidden in furniture says so: "из сундука" reads better than the trap name alone.
+export function caption(kind, victim, owner, extra = {}) {
   const [alone, withOwner] = CAPTIONS[kind];
-  return (owner ? withOwner : alone).replace('{v}', victim).replace('{o}', owner ?? '');
+  const text = (owner ? withOwner : alone)
+    .replace('{v}', victim)
+    .replace('{o}', owner ?? '')
+    .replace('{i}', extra.icon ?? '');
+  return extra.furniture ? `Сюрприз! ${text}` : text;
 }

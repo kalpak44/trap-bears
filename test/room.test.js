@@ -7,6 +7,7 @@ import {
   PHASE_MS,
   TRAP,
   CUTSCENE_MS,
+  FURNITURE_RULES,
   JUMP,
   GATES_CUTSCENE_MS,
   DOOR_CUTSCENE_MS,
@@ -15,6 +16,7 @@ import {
   DISCONNECT_GRACE_MS,
 } from '../shared/constants.js';
 import { sanitizeLook, randomLook, defaultLook } from '../shared/looks.js';
+import { KIT } from '../shared/items.js';
 import { caption } from '../server/lines.js';
 
 function setup(count = 2) {
@@ -56,22 +58,22 @@ test('the game needs two ready bears and starts after a countdown', () => {
   room.handle(player.id, { t: 'ready', ready: true });
   advance(PHASE_MS.countdown + 100);
   assert.equal(room.phase, PHASE.GATHER);
-  assert.ok(room.items.size > 0);
+  assert.equal(room.furniture.size, 4 * FURNITURE_RULES.perZone);
   assert.equal(room.join('token-new-xxxxx', 'Nope').error, 'Игра уже идёт');
 });
 
-test('two bears start in opposite zones with identical loadouts mirrored', () => {
+test('two bears start in opposite zones, and every zone hides the same things in the same furniture', () => {
   const { room, start, p } = setup(2);
   start();
   assert.deepEqual([p(0).slot, p(1).slot], [0, 3]);
   const byZone = [0, 1, 2, 3].map((z) =>
-    [...room.items.values()]
-      .filter((i) => (i.x > room.maze.q - 1 ? 1 : 0) + (i.y > room.maze.q - 1 ? 2 : 0) === z)
-      .map((i) => i.type)
-      .sort()
-      .join(),
+    [...room.furniture.values()]
+      .filter((f) => f.zone === z)
+      .map((f) => `${f.kind}:${f.items.map((i) => i.type).join('+')}`)
+      .join('|'),
   );
   assert.ok(byZone.every((z) => z === byZone[0]));
+  for (const k of KIT) assert.ok(byZone[0].includes(k));
 });
 
 test('looks are cosmetic and sanitised', () => {
@@ -87,19 +89,106 @@ test('looks are cosmetic and sanitised', () => {
   assert.equal(p(0).name.length <= 14, true);
 });
 
-test('pickups fill the bag, and traps can already be set while gathering', () => {
+function furnitureOf(room, zone, pred = () => true) {
+  return [...room.furniture.values()].find((f) => f.zone === zone && pred(f));
+}
+
+test("searching furniture fills the bag but leaves your own zone's kit parts", () => {
   const { room, ids, start, advance, p } = setup(2);
   start();
   const bear = p(0);
-  const item = [...room.items.values()].find((i) => i.type === 'shovel' && Math.floor(i.x) < room.maze.q && Math.floor(i.y) < room.maze.q);
-  bear.x = item.x;
-  bear.y = item.y;
+  const piece = furnitureOf(room, 0, (f) => f.items.some((i) => i.type === 'key'));
+  bear.x = piece.x;
+  bear.y = piece.y;
+  room.handle(ids[0], { t: 'input', mx: 0, my: 0, a: 0, b: 0, s: 1 });
   advance(50);
-  assert.equal(bear.inv[0].type, 'shovel');
+  assert.equal(bear.state, 'search');
+  advance(FURNITURE_RULES.searchMs + 50);
+  assert.equal(bear.state, 'free');
+  assert.ok(bear.inv.length > 0);
+  assert.equal(bear.kit.length, 0);
+  assert.ok(piece.items.some((i) => i.type === 'key'));
+});
+
+test('traps can be set while gathering, on the floor or hidden in furniture', () => {
+  const { room, ids, start, advance, p, sent } = setup(2);
+  start();
+  const bear = p(0);
+  bear.inv = [
+    { type: 'shovel', uses: 1 },
+    { type: 'swatter', uses: 1 },
+  ];
   room.handle(ids[0], { t: 'input', mx: 0, my: 0, a: 1, b: 0 });
   advance(50);
   assert.equal([...room.traps.values()].filter((t) => t.type === 'pit').length, 1);
+
+  const piece = furnitureOf(room, 3);
+  bear.x = piece.x;
+  bear.y = piece.y;
+  room.handle(ids[0], { t: 'input', mx: 0, my: 0, a: 2, b: 0 });
+  advance(50);
+  assert.deepEqual(piece.rig, { type: 'swatter', owner: bear.id });
   assert.equal(bear.inv.length, 0);
+  assert.equal(room.furnitureFor(bear).find((f) => f[0] === piece.id)[5], true);
+  assert.equal(room.furnitureFor(p(1)).find((f) => f[0] === piece.id)[5], false);
+
+  // The next bear to open it gets the surprise.
+  const victim = p(1);
+  victim.x = piece.x;
+  victim.y = piece.y;
+  room.handle(ids[1], { t: 'input', mx: 0, my: 0, a: 0, b: 0, s: 1 });
+  advance(FURNITURE_RULES.searchMs + 100);
+  assert.equal(victim.state, 'swatter');
+  assert.equal(piece.rig, null);
+  const scene = sent
+    .filter((x) => x.msg.t === 'state')
+    .flatMap((x) => x.msg.ev)
+    .find((e) => e.kind === 'cutscene' && e.scene === 'swatter');
+  assert.match(scene.caption, /^Сюрприз!/);
+});
+
+test('a counter defuses its trap and is used up', () => {
+  const { room, toHunt, advance, p, skipCutscenes } = setup(2);
+  toHunt();
+  const v = p(1);
+  v.immuneUntil = Infinity;
+  v.inv = [{ type: 'umbrella', uses: 1 }];
+  room.traps.set('s', { id: 's', type: 'swatter', x: v.x, y: v.y, owner: p(0).id, group: 'x', occupant: null });
+  advance(50);
+  assert.equal(v.state, 'free');
+  assert.equal(v.hp, PLAYER.maxHp);
+  assert.equal(v.inv.length, 0);
+  assert.equal(room.cutscene.kind, 'saved');
+  assert.match(room.cutscene.caption, /☂️/);
+  skipCutscenes();
+  room.traps.set('s2', { id: 's2', type: 'swatter', x: v.x, y: v.y, owner: p(0).id, group: 'y', occupant: null });
+  advance(50);
+  assert.equal(v.state, 'swatter');
+});
+
+test('kit parts from other zones are picked up, dropped on a knockout and stolen in a fight', () => {
+  const { room, toHunt, advance, p, skipCutscenes } = setup(2);
+  toHunt();
+  const [a, b] = [p(0), p(1)];
+  a.immuneUntil = b.immuneUntil = Infinity;
+  room.items.set('k1', { id: 'k1', type: 'key', x: a.x, y: a.y, zone: a.slot });
+  room.items.set('k2', { id: 'k2', type: 'map', x: a.x, y: a.y, zone: b.slot });
+  advance(50);
+  assert.deepEqual(a.kit, ['map']);
+  assert.ok(room.items.has('k1'));
+
+  room.knockOut(a, b);
+  assert.deepEqual(a.kit, []);
+  assert.ok([...room.items.values()].some((i) => i.type === 'map' && i.zone === -1));
+  skipCutscenes();
+
+  const fight = { id: 'f', a: b.id, b: p(0).id };
+  a.alive = true;
+  a.kit = ['lantern'];
+  room.fights.set('f', fight);
+  room.endFight(fight, a);
+  assert.deepEqual(b.kit, ['lantern']);
+  assert.deepEqual(a.kit, []);
 });
 
 test('a pit hides among identical patches and freezes the world when someone falls in', () => {
@@ -352,6 +441,12 @@ test('the escape phase opens the exit and the first bear there wins', () => {
   assert.equal(room.cutscene.kind, 'door');
   advance(DOOR_CUTSCENE_MS + 100);
   const runner = p(2);
+  runner.x = room.maze.exit.x + 0.5;
+  runner.y = room.maze.exit.y - 0.5;
+  room.handle(runner.id, { t: 'input', mx: 0, my: 1, a: 0, b: 0 });
+  advance(400);
+  assert.equal(room.phase, PHASE.ESCAPE);
+  runner.kit = [...KIT];
   runner.x = room.maze.exit.x + 0.5;
   runner.y = room.maze.exit.y - 0.5;
   room.handle(runner.id, { t: 'input', mx: 0, my: 1, a: 0, b: 0 });

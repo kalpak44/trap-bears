@@ -3,7 +3,8 @@ import { TILE, PHASE, JUMP } from '../../shared/constants.js';
 import { tileAt } from '../../shared/maze.js';
 import { ZONE_COLORS } from '../../shared/looks.js';
 import { buildBear, animateBear } from './bear.js';
-import { buildItem, buildTrap, stars, bees, dustCloud, netCage, swatter, vacuum } from './props.js';
+import { buildItem, buildTrap, buildFurniture, stars, bees, dustCloud, netCage, swatter, vacuum } from './props.js';
+import { ITEMS } from '../../shared/items.js';
 
 const BEAR_SCALE = 0.42;
 // Hedges stay about bear height and the camera rides above them, so a hedge behind the
@@ -32,6 +33,9 @@ export class World {
     this.torch = new THREE.PointLight('#ffd08a', 2, 4, 1.4);
     this.scene.add(this.torch);
     this.players = new Map();
+    this.furniture = new Map();
+    this.pipCam = new THREE.PerspectiveCamera(60, 1.6, 0.05, 60);
+    this.pipTarget = null;
     this.items = new Map();
     this.traps = new Map();
     this.tags = document.getElementById('tags');
@@ -261,6 +265,60 @@ export class World {
     });
   }
 
+  // Furniture is built once per round; each snapshot only opens it or marks your rigs.
+  syncFurniture(list, zoneColor) {
+    for (const [id, kind, x, y, open, rigMine] of list) {
+      let f = this.furniture.get(id);
+      if (!f) {
+        const g = buildFurniture(kind);
+        g.position.copy(this.againstHedge(x, y));
+        g.lookAt(x, 0, y);
+        const ring = new THREE.Mesh(
+          new THREE.RingGeometry(0.34, 0.42, 20),
+          new THREE.MeshBasicMaterial({ color: zoneColor, transparent: true, opacity: 0.85, side: THREE.DoubleSide }),
+        );
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.y = 0.03;
+        g.add(ring);
+        this.root.add(g);
+        f = { g, ring, x, y, open: false, shake: 0 };
+        this.furniture.set(id, f);
+      }
+      f.ring.visible = rigMine;
+      f.open = open;
+    }
+  }
+
+  // Shifted towards a neighbouring hedge so the corridor stays clear to walk through.
+  againstHedge(x, y) {
+    const tx = Math.floor(x);
+    const ty = Math.floor(y);
+    for (const [dx, dy] of [
+      [0, -1],
+      [-1, 0],
+      [1, 0],
+      [0, 1],
+    ]) {
+      if (tileAt(this.maze, tx + dx, ty + dy) === TILE.WALL) return new THREE.Vector3(x + dx * 0.28, 0, y + dy * 0.28);
+    }
+    return new THREE.Vector3(x, 0, y);
+  }
+
+  shakeFurniture(id) {
+    const f = this.furniture.get(id);
+    if (f) f.shake = 1;
+  }
+
+  nearestFurniture(at, reach) {
+    let best = null;
+    let bestD = reach;
+    for (const [id, f] of this.furniture) {
+      const d = Math.hypot(f.x - at.x, f.y - at.y);
+      if (d <= bestD) ((best = id), (bestD = d));
+    }
+    return best;
+  }
+
   applyState(state, myId) {
     for (const s of state.players) {
       const p = this.players.get(s.id);
@@ -271,6 +329,9 @@ export class World {
       p.target = { x: s.x, y: s.y };
       if (!p.cur) p.cur = { x: s.x, y: s.y };
       if (s.id !== myId || s.state !== 'free') p.dir = s.dir;
+      const kit = (s.kit ?? []).map((k) => ITEMS[k].icon).join('');
+      const label = kit ? `${p.r.name} ${kit}` : p.r.name;
+      if (p.tag.textContent !== label) p.tag.textContent = label;
     }
     const seen = new Set();
     for (const [id, type, x, y] of state.items) {
@@ -283,6 +344,7 @@ export class World {
     }
     for (const [id, g] of this.items) if (!seen.has(id)) (this.root.remove(g), this.items.delete(id));
 
+    if (state.furniture) this.syncFurniture(state.furniture, ZONE_COLORS[this.roster.get(myId)?.slot] ?? '#fff');
     const tseen = new Set();
     for (const t of state.traps) {
       const key = `${t.id}|${t.type}|${t.mine}`;
@@ -418,7 +480,7 @@ export class World {
       s.position.set(0, 0, -1.2);
       props.add(pivot);
       props.userData.swing = pivot;
-    } else if (c.scene === 'vacuum' || c.scene === 'saved') {
+    } else if (c.scene === 'vacuum' || (c.scene === 'saved' && c.trap === 'vacuum')) {
       const v = vacuum(2.2);
       v.position.set(-1.1, 0, 0.2);
       v.rotation.y = Math.PI / 2;
@@ -504,7 +566,8 @@ export class World {
         } else {
           o.spin = t * 20;
         }
-        c.props.userData.vacuum.rotation.z = Math.sin(time * 40) * 0.05;
+        if (c.props.userData.vacuum) c.props.userData.vacuum.rotation.z = Math.sin(time * 40) * 0.05;
+        else o.mode = 'dance';
         break;
       }
       case 'ko':
@@ -561,9 +624,10 @@ export class World {
 
       const s = p.s;
       const o = p.override;
-      p.g.visible = !p.gone || (c && c.victim === p);
+      // Booleans only: three.js draws an object whose `visible` is null.
+      p.g.visible = !p.gone || Boolean(c && c.victim === p);
       p.stars.visible = s.state === 'stun' || s.state === 'swatter';
-      p.bees.visible = s.state === 'honey' || (o && c?.scene === 'honey');
+      p.bees.visible = s.state === 'honey' || Boolean(o && c?.scene === 'honey');
       p.net.visible = s.state === 'net' && !o;
       p.dust.visible = Boolean(p.inFight) && !c;
       p.bear.visible = !p.dust.visible;
@@ -578,6 +642,7 @@ export class World {
       else if (s.state === 'honey') mode = 'wiggle';
       else if (s.state === 'swatter') scaleY = 0.3;
       else if (s.state === 'slide') spin = time * 18;
+      else if (s.state === 'search') mode = 'dig';
       const air = (p.airEnd ?? 0) - now;
       if (air > 0) y += Math.sin(Math.PI * (1 - air / JUMP.ms)) * JUMP.height;
       if (p.action && now < p.action.until && s.state === 'free') mode = p.action.mode;
@@ -625,6 +690,16 @@ export class World {
     }
 
     this.stepFx(dt);
+    for (const f of this.furniture.values()) {
+      const parts = f.g.userData.parts;
+      const target = f.open ? 1 : 0;
+      f.openT = (f.openT ?? 0) + (target - (f.openT ?? 0)) * Math.min(1, dt * 6);
+      if (parts.lid?.isGroup) parts.lid.rotation.x = -1.6 * f.openT;
+      else if (parts.lid) parts.lid.scale.set(1, 1.3 - 0.8 * f.openT, 1);
+      if (parts.door) parts.door.rotation.y = -1.8 * f.openT;
+      f.shake = Math.max(0, f.shake - dt * 1.5);
+      f.g.rotation.z = Math.sin(time * 40) * 0.06 * f.shake;
+    }
     for (const g of this.items.values()) {
       g.userData.model.rotation.y = time * 2;
       g.userData.model.position.y = 0.45 + Math.sin(time * 3 + g.position.x) * 0.06;
@@ -651,6 +726,7 @@ export class World {
 
     this.trimHedges(c ? null : focus?.cur);
     this.renderer.render(this.scene, this.camera);
+    this.renderPip(state, myId, c);
     this.updateTags(now);
   }
 
@@ -681,6 +757,51 @@ export class World {
     for (const k of want) if (!this.trimmed.has(k)) set(k, true);
     this.trimmed = want;
     this.wallMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  // The rival window: a second, higher chase camera on another bear, drawn into a corner.
+  rivals(myId) {
+    return [...this.players.values()].filter((p) => p.r.id !== myId && p.s?.alive && p.cur).map((p) => p.r.id);
+  }
+
+  nextRival(myId) {
+    const list = this.rivals(myId);
+    if (!list.length) return;
+    this.pipTarget = list[(list.indexOf(this.pipTarget) + 1) % list.length];
+  }
+
+  renderPip(state, myId, c) {
+    const frame = document.getElementById('pip');
+    const me = this.players.get(myId);
+    const list = this.rivals(myId);
+    const show = !c && list.length && me?.s?.alive && state?.phase && state.phase !== PHASE.OVER;
+    frame.classList.toggle('hidden', !show);
+    if (!show) return;
+    if (!list.includes(this.pipTarget)) {
+      const from = me.cur;
+      this.pipTarget = list.sort((a, b) => {
+        const pa = this.players.get(a).cur;
+        const pb = this.players.get(b).cur;
+        return Math.hypot(pa.x - from.x, pa.y - from.y) - Math.hypot(pb.x - from.x, pb.y - from.y);
+      })[0];
+    }
+    const rival = this.players.get(this.pipTarget);
+    const name = frame.querySelector('b');
+    if (name.textContent !== rival.r.name) name.textContent = rival.r.name;
+    const r = frame.getBoundingClientRect();
+    const h = this.renderer.domElement.clientHeight;
+    const ax = rival.cur.x;
+    const ay = rival.cur.y;
+    this.pipCam.aspect = r.width / r.height;
+    this.pipCam.updateProjectionMatrix();
+    this.pipCam.position.set(ax - Math.cos(rival.dir) * 1.6, 3.2, ay - Math.sin(rival.dir) * 1.6);
+    this.pipCam.lookAt(ax, 0.4, ay);
+    this.renderer.setScissorTest(true);
+    this.renderer.setScissor(r.left, h - r.bottom, r.width, r.height);
+    this.renderer.setViewport(r.left, h - r.bottom, r.width, r.height);
+    this.renderer.render(this.scene, this.pipCam);
+    this.renderer.setScissorTest(false);
+    this.renderer.setViewport(0, 0, this.renderer.domElement.clientWidth, h);
   }
 
   chaseOffset() {
@@ -727,6 +848,8 @@ export class World {
       p.bubble?.remove();
     }
     this.players.clear();
+    this.furniture.clear();
+    this.pipTarget = null;
     this.items.clear();
     this.traps.clear();
     this.cutscene = null;

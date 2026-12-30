@@ -182,7 +182,82 @@ function disguise() {
   return g;
 }
 
+function keyModel() {
+  const g = new THREE.Group();
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.03, 6, 12), mat('#ffcc22', { emissive: '#664400' }));
+  ring.position.y = 0.14;
+  g.add(ring);
+  mesh(B(0.04, 0.24, 0.04), '#ffcc22', 0, -0.03, 0, g, { emissive: '#664400' });
+  mesh(B(0.08, 0.04, 0.04), '#ffcc22', 0.05, -0.12, 0, g, { emissive: '#664400' });
+  return g;
+}
+
+function mapModel() {
+  const g = new THREE.Group();
+  const sheet = mesh(B(0.32, 0.22, 0.02), '#f4e1b0', 0, 0, 0, g);
+  sheet.rotation.x = -0.3;
+  mesh(B(0.06, 0.06, 0.025), '#e8263b', 0.06, 0.02, 0.01, g);
+  mesh(B(0.18, 0.015, 0.025), '#7a5a20', -0.04, -0.05, 0.01, g);
+  return g;
+}
+
+function lanternModel() {
+  const g = new THREE.Group();
+  mesh(B(0.18, 0.04, 0.18), '#3b2a1a', 0, 0.15, 0, g);
+  mesh(B(0.18, 0.04, 0.18), '#3b2a1a', 0, -0.13, 0, g);
+  mesh(B(0.14, 0.24, 0.14), '#ffcf5a', 0, 0.01, 0, g, { emissive: '#aa6600' });
+  const handle = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.015, 4, 10, Math.PI), mat('#3b2a1a'));
+  handle.position.y = 0.17;
+  g.add(handle);
+  return g;
+}
+
+function umbrella() {
+  const g = new THREE.Group();
+  const canopy = mesh(new THREE.ConeGeometry(0.26, 0.14, 8), '#e8263b', 0, 0.16, 0, g);
+  canopy.rotation.y = 0.2;
+  mesh(B(0.025, 0.36, 0.025), '#3b2a1a', 0, 0, 0, g);
+  return g;
+}
+
+function scissors() {
+  const g = new THREE.Group();
+  for (const s of [-1, 1]) {
+    const blade = mesh(B(0.04, 0.26, 0.02), '#cfd8e0', s * 0.04, 0.06, 0, g);
+    blade.rotation.z = s * 0.35;
+    const loop = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.015, 4, 10), mat('#ff4d5e'));
+    loop.position.set(s * 0.08, -0.12, 0);
+    g.add(loop);
+  }
+  return g;
+}
+
+function sponge() {
+  const g = new THREE.Group();
+  mesh(B(0.26, 0.12, 0.16), '#ffe14d', 0, 0, 0, g);
+  mesh(B(0.26, 0.04, 0.16), '#3fae4a', 0, 0.08, 0, g);
+  return g;
+}
+
+function shoe(color, high) {
+  const g = new THREE.Group();
+  for (const s of [-1, 1]) {
+    mesh(B(0.1, high ? 0.22 : 0.1, 0.1), color, s * 0.07, high ? 0.05 : 0, -0.04, g);
+    mesh(B(0.1, 0.08, 0.2), color, s * 0.07, -0.03, 0.02, g);
+    mesh(B(0.11, 0.02, 0.21), '#ffffff', s * 0.07, -0.07, 0.02, g);
+  }
+  return g;
+}
+
 const ITEM_BUILDERS = {
+  key: keyModel,
+  map: mapModel,
+  lantern: lanternModel,
+  umbrella,
+  scissors,
+  sponge,
+  sneakers: () => shoe('#3b8cff', false),
+  boots: () => shoe('#ffcc22', true),
   shovel,
   leaves: () => leafPile(5),
   banana: () => banana(false),
@@ -284,6 +359,54 @@ export function dustCloud() {
     const s = mesh(new THREE.SphereGeometry(0.22, 7, 5), '#f4efe6', 0, 0, 0, g);
     s.userData.phase = i;
   }
+  return g;
+}
+
+// Furniture stands against the hedge at the side of its tile; `open` shows it searched bare.
+export function buildFurniture(kind) {
+  const g = new THREE.Group();
+  const parts = {};
+  if (kind === 'chest') {
+    mesh(B(0.5, 0.3, 0.34), '#8a5a2b', 0, 0.15, 0, g);
+    mesh(B(0.52, 0.04, 0.36), '#ffcc22', 0, 0.2, 0, g);
+    const lid = new THREE.Group();
+    lid.position.set(0, 0.3, -0.17);
+    mesh(B(0.5, 0.1, 0.34), '#a06a33', 0, 0.05, 0.17, lid);
+    mesh(B(0.08, 0.08, 0.04), '#ffcc22', 0, 0.02, 0.35, lid);
+    g.add(lid);
+    parts.lid = lid;
+  } else if (kind === 'hay') {
+    const stack = new THREE.Mesh(new THREE.SphereGeometry(0.34, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), mat('#e8c34a'));
+    stack.scale.y = 1.3;
+    g.add(stack);
+    for (let i = 0; i < 6; i++) {
+      const straw = mesh(B(0.02, 0.18, 0.02), '#d4a72c', Math.cos(i) * 0.25, 0.3, Math.sin(i) * 0.25, g);
+      straw.rotation.z = Math.cos(i * 2) * 0.6;
+    }
+    parts.lid = stack;
+  } else if (kind === 'cupboard') {
+    mesh(B(0.5, 0.8, 0.3), '#b07a3c', 0, 0.4, 0, g);
+    const door = new THREE.Group();
+    door.position.set(-0.24, 0, 0.16);
+    mesh(B(0.48, 0.74, 0.03), '#c88a44', 0.24, 0.4, 0, door);
+    mesh(B(0.04, 0.08, 0.04), '#ffcc22', 0.42, 0.42, 0.03, door);
+    g.add(door);
+    parts.door = door;
+  } else {
+    for (let i = 0; i < 4; i++) {
+      const ring = mesh(
+        new THREE.CylinderGeometry(0.22 - i * 0.04, 0.24 - i * 0.04, 0.12, 12),
+        i % 2 ? '#e8a52a' : '#f4c24a',
+        0,
+        0.06 + i * 0.12,
+        0,
+        g,
+      );
+      ring.userData.ring = true;
+    }
+    mesh(B(0.08, 0.05, 0.02), '#2b1a0a', 0, 0.08, 0.23, g);
+  }
+  g.userData = { kind, parts };
   return g;
 }
 

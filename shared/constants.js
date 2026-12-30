@@ -42,7 +42,7 @@ export const PLAYER = {
   radius: 0.28,
   speed: 3.4,
   maxHp: 100,
-  inventory: 5,
+  inventory: 6,
 };
 
 export const TRAP = {
@@ -64,6 +64,10 @@ export const KO_CUTSCENE_MS = 3_000;
 export const GATES_CUTSCENE_MS = 2_600;
 // The escape phase opens with everyone watching the exit doors swing open.
 export const DOOR_CUTSCENE_MS = 4_200;
+// A counter defusing a trap still gets its moment, but a shorter one.
+export const SAVE_CUTSCENE_MS = 1_800;
+
+export const FURNITURE_RULES = { perZone: 7, reach: 0.8, searchMs: 900 };
 
 // A side-view duel: joystick walks, jumps and crouches; A punches, B kicks, Блок guards.
 export const FIGHT = {

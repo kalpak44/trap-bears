@@ -55,8 +55,15 @@
             <b>Ловушки.</b> Ворота открываются! Ставь ловушки кнопкой <b>A</b>, выбирай вещь нажатием на неё. Каждая ловушка прячется среди
             двух фальшивых кучек — <b>B</b> прыжок поможет, если угадаешь! Встретил мишку — драка!
           </li>
-          <li><b>Побег.</b> Открывается выход в центре. Кто первый добежит — тот победил!</li>
+          <li>
+            <b>Побег.</b> Открывается выход в центре. Пройти может только мишка с полным набором: 🔑 ключ, 🗺️ карта и 🏮 фонарик. Их прячут
+            в сундуках, стогах, шкафах и ульях — но только в <b>чужих</b> зонах!
+          </li>
         </ol>
+        <p>
+          🔍 Обыскивай мебель — там спрятаны вещи. А можно спрятать туда ловушку: кто откроет — тому сюрприз! На каждую ловушку есть защита:
+          ☂️ от мухобойки, ✂️ от сетки, 🧽 от мёда, 👟 от банана, 🥾 от магнита.
+        </p>
         <p>Можно победить и раньше — если остальные мишки уснут или вылетят из игры.</p>
         <button class="btn btn-yellow close-modal">Понятно!</button>
       </div>
@@ -103,10 +110,13 @@
         </div>
       </div>
       <canvas id="minimap" class="minimap"></canvas>
+      <div id="kit" class="kit"></div>
+      <button id="pip" class="pip hidden" aria-label="Соперник"><b></b></button>
       <div id="tags"></div>
       <div id="joystick" class="joystick"><div class="stick"></div></div>
       <div id="inventory" class="inventory"></div>
       <div class="buttons">
+        <button id="btn-search" class="pad pad-search hidden"><span>🔍</span><small>обыскать</small></button>
         <button id="btn-guard" class="pad pad-guard"><span>🛡</span><small>блок</small></button>
         <button id="btn-b" class="pad pad-b"><span>B</span><small id="b-label">прыжок</small></button>
         <button id="btn-a" class="pad pad-a"><span>A</span><small id="a-label">поставить</small></button>

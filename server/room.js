@@ -9,6 +9,8 @@ import {
   MIN_PLAYERS,
   MAX_PLAYERS,
   CUTSCENE_MS,
+  SAVE_CUTSCENE_MS,
+  FURNITURE_RULES,
   JUMP,
   KO_CUTSCENE_MS,
   GATES_CUTSCENE_MS,
@@ -17,7 +19,7 @@ import {
 } from '../shared/constants.js';
 import { generateMaze, mirror, tileAt, zoneOf } from '../shared/maze.js';
 import { move, clampInput } from '../shared/physics.js';
-import { ITEMS, ZONE_LOADOUT, HUNT_LOADOUT, RESPAWN_LOADOUT } from '../shared/items.js';
+import { ITEMS, ZONE_LOADOUT, HUNT_LOADOUT, RESPAWN_LOADOUT, COUNTERS, KIT, FURNITURE_KINDS } from '../shared/items.js';
 import { defaultLook, sanitizeLook } from '../shared/looks.js';
 import { LINES, caption } from './lines.js';
 import { createFight, stepFight, fightView } from './fight.js';
@@ -53,6 +55,7 @@ export class Room {
     this.lastReal = now();
     this.maze = null;
     this.items = new Map();
+    this.furniture = new Map();
     this.traps = new Map();
     this.fights = new Map();
     this.cutscene = null;
@@ -84,7 +87,7 @@ export class Room {
         connected: true,
         disconnectedAt: null,
         slot: -1,
-        input: { mx: 0, my: 0, a: 0, b: 0, bh: false, gd: false },
+        input: { mx: 0, my: 0, a: 0, b: 0, s: 0, bh: false, gd: false },
       };
       this.players.set(p.id, p);
       if (this.phase === PHASE.COUNTDOWN) this.phase = PHASE.LOBBY;
@@ -154,6 +157,7 @@ export class Room {
         p.input.my = y;
         if (Number.isInteger(msg.a)) p.input.a = msg.a;
         if (Number.isInteger(msg.b)) p.input.b = msg.b;
+        if (Number.isInteger(msg.s)) p.input.s = msg.s;
         p.input.bh = Boolean(msg.bh);
         p.input.gd = Boolean(msg.gd);
         break;
@@ -190,6 +194,7 @@ export class Room {
     this.phase = PHASE.LOBBY;
     this.maze = null;
     this.items.clear();
+    this.furniture.clear();
     this.traps.clear();
     this.fights.clear();
     this.cutscene = null;
@@ -246,15 +251,19 @@ export class Room {
         slide: null,
         inv: [],
         sel: 0,
+        kit: [],
+        searching: null,
+        kitWarnAt: 0,
         lastA: p.input.a,
         lastB: p.input.b,
+        lastS: p.input.s,
         fight: null,
       });
     });
     this.items.clear();
     this.traps.clear();
     this.fights.clear();
-    ZONE_LOADOUT.forEach((type, i) => this.placeMirrored(type, this.maze.itemSpots[i]));
+    this.placeFurniture();
     this.phase = PHASE.GATHER;
     this.phaseEndsAt = this.g + phaseMs('gather');
     this.nextRespawnAt = Infinity;
@@ -270,6 +279,87 @@ export class Room {
       you: p.id,
       roster: [...this.players.values()].map((x) => ({ id: x.id, name: x.name, look: x.look, slot: x.slot })),
     });
+  }
+
+  // The same furniture in the same spots in every zone, holding the same things.
+  placeFurniture() {
+    this.furniture.clear();
+    const spots = this.maze.itemSpots.slice(0, FURNITURE_RULES.perZone);
+    for (let zone = 0; zone < 4; zone++) {
+      const pieces = spots.map((spot, i) => {
+        const m = mirror(spot.x, spot.y, zone, this.maze.size);
+        const id = `f${this.nextId++}`;
+        const piece = { id, kind: FURNITURE_KINDS[i % FURNITURE_KINDS.length], x: center(m.x), y: center(m.y), zone, items: [], rig: null };
+        this.furniture.set(id, piece);
+        return piece;
+      });
+      ZONE_LOADOUT.forEach((type, i) => pieces[i % pieces.length].items.push({ type }));
+      KIT.forEach((type, k) => pieces[(k * 2 + 1) % pieces.length].items.push({ type, zone }));
+    }
+  }
+
+  nearFurniture(p) {
+    let best = null;
+    for (const f of this.furniture.values()) {
+      const d = dist(p, f);
+      if (d <= FURNITURE_RULES.reach && (!best || d < dist(p, best))) best = f;
+    }
+    return best;
+  }
+
+  startSearch(p) {
+    const f = this.nearFurniture(p);
+    if (!f) return;
+    p.state = 'search';
+    p.stateUntil = this.g + FURNITURE_RULES.searchMs;
+    p.searching = f.id;
+    this.event({ kind: 'search', id: p.id, f: f.id });
+  }
+
+  // Whoever opens rigged furniture gets its trap; otherwise they take what they can carry.
+  finishSearch(p) {
+    const f = this.furniture.get(p.searching);
+    p.searching = null;
+    p.state = 'free';
+    if (!f) return;
+    if (f.rig && f.rig.owner !== p.id) {
+      const trap = { ...f.rig, x: f.x, y: f.y };
+      f.rig = null;
+      this.applyTrap(p, trap, true);
+      return;
+    }
+    const found = [];
+    let foreignOnly = false;
+    f.items = f.items.filter((it) => {
+      const def = ITEMS[it.type];
+      if (def.kind === 'kit') {
+        if (it.zone === p.slot) {
+          foreignOnly = true;
+          return true;
+        }
+        if (p.kit.includes(it.type)) return true;
+        p.kit.push(it.type);
+      } else if (def.kind === 'instant') {
+        if (it.type === 'berries') p.hp = Math.min(PLAYER.maxHp, p.hp + PICKUP.healAmount);
+        if (it.type === 'carrot') p.speedUntil = this.g + PICKUP.speedMs;
+      } else if (p.inv.length < PLAYER.inventory) {
+        p.inv.push({ type: it.type, uses: def.uses ?? 1 });
+      } else {
+        return true;
+      }
+      found.push(it.type);
+      return false;
+    });
+    this.event({ kind: 'searched', id: p.id, f: f.id, found, foreignOnly, private: p.id });
+    if (found.some((t) => KIT.includes(t)) && p.kit.length === KIT.length) this.say(p, 'kit');
+  }
+
+  dropKit(p) {
+    for (const type of p.kit) {
+      const id = `i${this.nextId++}`;
+      this.items.set(id, { id, type, x: p.x, y: p.y, zone: -1 });
+    }
+    p.kit = [];
   }
 
   placeMirrored(type, spot) {
@@ -324,6 +414,7 @@ export class Room {
         this.endFightOf(p);
         p.alive = false;
         p.state = 'ko';
+        this.dropKit(p);
         this.event({ kind: 'left', id: p.id });
       }
     }
@@ -348,7 +439,7 @@ export class Room {
       this.queueScene({ kind: 'door', caption: 'Выход открыт! Бегите!', ms: DOOR_CUTSCENE_MS });
     } else if (this.phase === PHASE.ESCAPE) {
       const exit = { x: center(this.maze.exit.x), y: center(this.maze.exit.y) };
-      const alive = this.alivePlayers().sort((a, b) => dist(a, exit) - dist(b, exit) || b.hp - a.hp);
+      const alive = this.alivePlayers().sort((a, b) => b.kit.length - a.kit.length || dist(a, exit) - dist(b, exit) || b.hp - a.hp);
       this.finish(alive[0] ?? null, 'time');
       return;
     }
@@ -366,8 +457,10 @@ export class Room {
     const g = this.g;
     const aPressed = p.input.a !== p.lastA;
     const bPressed = p.input.b !== p.lastB;
+    const sPressed = p.input.s !== p.lastS;
     p.lastA = p.input.a;
     p.lastB = p.input.b;
+    p.lastS = p.input.s;
 
     if (p.state === 'fight') {
       p.press.punch ||= aPressed;
@@ -384,6 +477,11 @@ export class Room {
         p.state = 'stun';
         p.stateUntil = g + TRAP.banana.stunMs;
       }
+      return;
+    }
+
+    if (p.state === 'search') {
+      if (g >= p.stateUntil) this.finishSearch(p);
       return;
     }
 
@@ -414,12 +512,21 @@ export class Room {
       p.dir = Math.atan2(my, mx);
     }
 
+    if (sPressed) {
+      this.startSearch(p);
+      if (p.state === 'search') return;
+    }
     if (aPressed) this.useItem(p);
     this.pickUp(p);
     this.triggerTraps(p);
 
     if (this.phase === PHASE.ESCAPE && tileAt(this.maze, Math.floor(p.x), Math.floor(p.y)) === TILE.EXIT) {
-      this.finish(p, 'exit');
+      if (p.kit.length === KIT.length) this.finish(p, 'exit');
+      else if (g >= p.kitWarnAt) {
+        p.kitWarnAt = g + 2000;
+        this.say(p, 'needkit');
+        this.event({ kind: 'needkit', private: p.id });
+      }
     }
   }
 
@@ -432,6 +539,17 @@ export class Room {
     const def = ITEMS[held.type];
     if (def.kind !== 'trap') {
       this.event({ kind: 'hint', id: p.id, item: held.type, private: p.id });
+      return;
+    }
+    const piece = held.type === 'leaves' ? null : this.nearFurniture(p);
+    if (piece) {
+      if (piece.rig) {
+        this.event({ kind: 'occupied', private: p.id });
+        return;
+      }
+      piece.rig = { type: held.type === 'shovel' ? 'pit' : held.type, owner: p.id };
+      this.consume(p, p.sel);
+      this.event({ kind: 'placed', id: p.id, item: held.type, x: piece.x, y: piece.y, furniture: true });
       return;
     }
     const tx = Math.floor(p.x);
@@ -510,7 +628,11 @@ export class Room {
     for (const [id, it] of this.items) {
       if (dist(p, it) > PICKUP.radius) continue;
       const def = ITEMS[it.type];
-      if (def.kind === 'instant') {
+      if (def.kind === 'kit') {
+        if (it.zone === p.slot || p.kit.includes(it.type)) continue;
+        p.kit.push(it.type);
+        if (p.kit.length === KIT.length) this.say(p, 'kit');
+      } else if (def.kind === 'instant') {
         if (it.type === 'berries') p.hp = Math.min(PLAYER.maxHp, p.hp + PICKUP.healAmount);
         if (it.type === 'carrot') p.speedUntil = this.g + PICKUP.speedMs;
       } else if (p.inv.length < PLAYER.inventory) {
@@ -533,39 +655,51 @@ export class Room {
         this.say(p, 'decoy');
         continue;
       }
-      const g = this.g;
       this.dropGroup(t.group);
-      p.x = t.x;
-      p.y = t.y;
-      if (t.type === 'pit') {
-        const ladder = p.inv.findIndex((i) => i.type === 'ladder');
-        if (ladder >= 0) this.consume(p, ladder);
-        p.state = 'pit';
-        p.stateUntil = g + (ladder >= 0 ? TRAP.pit.ladderMs : TRAP.pit.holdMs);
-        t.occupant = p.id;
-      } else {
-        this.traps.delete(id);
-        if (t.type === 'banana') {
-          const dir = p.input.mx || p.input.my ? Math.atan2(p.input.my, p.input.mx) : p.dir;
-          p.state = 'slide';
-          p.slide = { x: Math.cos(dir), y: Math.sin(dir) };
-          p.stateUntil = g + TRAP.banana.slideMs;
-        } else if (t.type === 'magnet') {
-          p.slowUntil = g + TRAP.magnet.slowMs;
-        } else if (t.type === 'vacuum') {
-          this.vacuum(p, this.players.get(t.owner));
-          return;
-        } else {
-          // honey, net and swatter all hold the bear in place, each with its own animation.
-          p.state = t.type;
-          p.stateUntil = g + TRAP[t.type].holdMs;
-        }
-      }
-      p.hp -= TRAP[t.type].damage;
-      this.capture(t.type, p, this.players.get(t.owner));
-      if (p.hp <= 0) this.knockOut(p, this.players.get(t.owner));
+      if (t.type !== 'pit') this.traps.delete(id);
+      this.applyTrap(p, t, false);
       return;
     }
+  }
+
+  // One trap going off on one bear, whether it lay on the floor or hid in furniture.
+  applyTrap(p, t, fromFurniture) {
+    const g = this.g;
+    const owner = this.players.get(t.owner);
+    const counter = COUNTERS[t.type];
+    const held = counter ? p.inv.findIndex((i) => i.type === counter) : -1;
+    if (held >= 0) {
+      this.consume(p, held);
+      if (t.type === 'pit') this.traps.delete(t.id);
+      this.capture('saved', p, owner, SAVE_CUTSCENE_MS, { icon: ITEMS[counter].icon, trap: t.type });
+      return;
+    }
+    p.x = t.x;
+    p.y = t.y;
+    if (t.type === 'pit') {
+      const ladder = p.inv.findIndex((i) => i.type === 'ladder');
+      if (ladder >= 0) this.consume(p, ladder);
+      p.state = 'pit';
+      p.stateUntil = g + (ladder >= 0 ? TRAP.pit.ladderMs : TRAP.pit.holdMs);
+      if (!fromFurniture) t.occupant = p.id;
+    } else if (t.type === 'banana') {
+      const dir = p.input.mx || p.input.my ? Math.atan2(p.input.my, p.input.mx) : p.dir;
+      p.state = 'slide';
+      p.slide = { x: Math.cos(dir), y: Math.sin(dir) };
+      p.stateUntil = g + TRAP.banana.slideMs;
+    } else if (t.type === 'magnet') {
+      p.slowUntil = g + TRAP.magnet.slowMs;
+    } else if (t.type === 'vacuum') {
+      this.vacuum(p, owner);
+      return;
+    } else {
+      // honey, net and swatter all hold the bear in place, each with its own animation.
+      p.state = t.type;
+      p.stateUntil = g + TRAP[t.type].holdMs;
+    }
+    p.hp -= TRAP[t.type].damage;
+    this.capture(t.type, p, owner, CUTSCENE_MS, { furniture: fromFurniture });
+    if (p.hp <= 0) this.knockOut(p, owner);
   }
 
   vacuum(p, owner) {
@@ -574,6 +708,7 @@ export class Room {
       p.alive = false;
       p.hp = 0;
       p.state = 'ko';
+      this.dropKit(p);
       this.capture('vacuum', p, owner);
       return;
     }
@@ -581,7 +716,7 @@ export class Room {
     const s = this.maze.spawns[p.slot];
     p.x = center(s.x);
     p.y = center(s.y);
-    this.capture('saved', p, owner);
+    this.capture('saved', p, owner, SAVE_CUTSCENE_MS, { icon: ITEMS.helmet.icon, trap: 'vacuum' });
   }
 
   // --- Fights ------------------------------------------------------------------------
@@ -665,7 +800,18 @@ export class Room {
       p.state = p === loser ? 'stun' : 'free';
       p.stateUntil = p === loser ? this.g + FIGHT.loserStunMs : 0;
     }
-    this.event({ kind: 'fightEnd', a: a.id, b: b.id, loser: loser?.id ?? null });
+    // The winner of a fight on points takes one exit-kit part the loser carries.
+    const winner = loser ? (loser === a ? b : a) : null;
+    let stole = null;
+    if (winner?.alive && loser?.alive) {
+      const options = loser.kit.filter((k) => !winner.kit.includes(k));
+      if (options.length) {
+        stole = options[Math.floor(this.rand() * options.length)];
+        loser.kit = loser.kit.filter((k) => k !== stole);
+        winner.kit.push(stole);
+      }
+    }
+    this.event({ kind: 'fightEnd', a: a.id, b: b.id, loser: loser?.id ?? null, stole });
   }
 
   endFightOf(p) {
@@ -678,19 +824,21 @@ export class Room {
     p.hp = 0;
     p.alive = false;
     p.state = 'ko';
+    this.dropKit(p);
     for (const [id, t] of this.traps) if (t.occupant === p.id) this.traps.delete(id);
     this.capture('ko', p, by, KO_CUTSCENE_MS);
   }
 
-  capture(kind, victim, owner, ms = CUTSCENE_MS) {
+  capture(kind, victim, owner, ms = CUTSCENE_MS, extra = {}) {
     const line = pick(LINES[kind], this.rand);
     const scene = {
       kind,
       victim: victim.id,
       owner: owner?.id ?? null,
       line,
-      caption: caption(kind, victim.name, owner && owner !== victim ? owner.name : null),
+      caption: caption(kind, victim.name, owner && owner !== victim ? owner.name : null, extra),
       ms,
+      ...extra,
     };
     this.event({ kind: 'say', id: victim.id, text: line });
     this.queueScene(scene);
@@ -747,6 +895,19 @@ export class Room {
     return traps;
   }
 
+  // Rigged furniture looks like any other; only its owner, or a bear who is out, sees the rig.
+  furnitureFor(me) {
+    const spectator = !me.alive || this.phase === PHASE.OVER;
+    return [...this.furniture.values()].map((f) => [
+      f.id,
+      f.kind,
+      f.x,
+      f.y,
+      f.items.length === 0 && !f.rig,
+      Boolean(f.rig && (spectator || f.rig.owner === me.id)),
+    ]);
+  }
+
   flush() {
     const events = this.events;
     this.events = [];
@@ -767,6 +928,7 @@ export class Room {
       slow: g < p.slowUntil,
       fast: g < p.speedUntil,
       air: Math.max(0, p.jumpUntil - g),
+      kit: p.kit,
       conn: p.connected,
       zone: zoneOf(this.maze, p.x, p.y),
     }));
@@ -786,6 +948,7 @@ export class Room {
       this.sendTo(p.id, {
         ...base,
         traps: this.viewFor(p),
+        furniture: this.furnitureFor(p),
         inv: p.inv,
         sel: p.sel,
         ev: events.filter((e) => !e.private || e.private === p.id),

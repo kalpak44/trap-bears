@@ -1,9 +1,9 @@
 import './style.css';
 import * as THREE from 'three';
-import { PHASE, PLAYER, PICKUP, TRAP, TICK_MS, TILE } from '../../shared/constants.js';
+import { PHASE, PLAYER, PICKUP, TRAP, TICK_MS, TILE, FURNITURE_RULES } from '../../shared/constants.js';
 import { generateMaze } from '../../shared/maze.js';
 import { move } from '../../shared/physics.js';
-import { ITEMS } from '../../shared/items.js';
+import { ITEMS, KIT } from '../../shared/items.js';
 import { LOOK_OPTIONS, LOOK_SLOTS, randomLook } from '../../shared/looks.js';
 import { buildBear, animateBear, mat } from './bear.js';
 import { World } from './world.js';
@@ -223,6 +223,7 @@ const syncFullscreen = () => {
   $('fs-hud').textContent = icon;
   document.body.classList.toggle('fs-off', fullscreen.standalone());
 };
+$('pip').onclick = () => world.nextRival(app.me);
 $('fs').onclick = toggleFullscreen;
 $('fs-hud').onclick = toggleFullscreen;
 document.querySelector('.close-fs-hint').onclick = () => $('fs-hint').classList.add('hidden');
@@ -501,6 +502,23 @@ function onEvent(e) {
         document.body.classList.remove('cine');
       }, e.ms);
       break;
+    case 'search':
+      world.shakeFurniture(e.f);
+      if (e.id === app.me) audio.sfx('dig');
+      break;
+    case 'searched':
+      if (e.found.length) {
+        audio.sfx('pickup');
+        toast(`Нашёл: ${e.found.map((t) => ITEMS[t].icon).join(' ')}`);
+      } else if (e.foreignOnly) {
+        toast('Здесь только части набора для чужих мишек');
+      } else {
+        toast('Пусто… 🕸️');
+      }
+      break;
+    case 'needkit':
+      toast(`Выход пустит только с ${KIT.map((k) => ITEMS[k].icon).join(' ')} — ищи в чужих зонах!`, 2500);
+      break;
     case 'pickup':
       if (e.id === app.me) {
         audio.sfx('pickup');
@@ -543,7 +561,11 @@ function onEvent(e) {
       if (e.id === app.me) audio.sfx('whiff');
       break;
     case 'fightEnd':
-      if ((e.a === app.me || e.b === app.me) && e.loser) toast(e.loser === app.me ? 'Голова кружится…' : 'Отбился!');
+      if ((e.a === app.me || e.b === app.me) && e.loser) {
+        const lost = e.loser === app.me;
+        const part = e.stole ? ` ${ITEMS[e.stole].icon} ${lost ? 'отобрали!' : 'теперь твой!'}` : '';
+        toast((lost ? 'Голова кружится…' : 'Отбился!') + part, 2200);
+      }
       break;
     case 'free':
       if (e.id === app.me) toast('Свобода!');
@@ -596,8 +618,28 @@ function updateHud(s, me) {
       inv.appendChild(d);
     });
   }
+  const kitSig = (me.kit ?? []).join();
+  const kitBox = $('kit');
+  if (kitBox.dataset.sig !== kitSig || !kitBox.children.length) {
+    kitBox.dataset.sig = kitSig;
+    kitBox.innerHTML = KIT.map(
+      (k) => `<span class="${me.kit?.includes(k) ? 'got' : ''}" title="${ITEMS[k].label}">${ITEMS[k].icon}</span>`,
+    ).join('');
+  }
   const held = s.inv[s.sel];
-  $('a-label').textContent = app.fight ? 'удар' : !held ? 'помахать' : ITEMS[held.type].kind === 'trap' ? 'поставить' : 'что это?';
+  const nearPiece =
+    app.pred && me.alive && me.state === 'free' && !app.fight ? world.nearestFurniture(app.pred, FURNITURE_RULES.reach) : null;
+  $('btn-search').classList.toggle('hidden', !nearPiece);
+  const trap = held && ITEMS[held.type].kind === 'trap';
+  $('a-label').textContent = app.fight
+    ? 'удар'
+    : !held
+      ? 'помахать'
+      : trap && nearPiece && held.type !== 'leaves'
+        ? 'спрятать'
+        : trap
+          ? 'поставить'
+          : 'что это?';
   $('b-label').textContent = app.fight ? 'пинок' : 'прыжок';
 }
 
@@ -648,7 +690,16 @@ function frame(now) {
     if (now - app.lastInput >= TICK_MS) {
       app.lastInput = now;
       const v = moveVector();
-      net.send({ t: 'input', mx: round(v.x), my: round(v.y), a: controls.a, b: controls.b, bh: controls.bHeld, gd: controls.guard });
+      net.send({
+        t: 'input',
+        mx: round(v.x),
+        my: round(v.y),
+        a: controls.a,
+        b: controls.b,
+        s: controls.s,
+        bh: controls.bHeld,
+        gd: controls.guard,
+      });
     }
     if (app.fight && !world.cutscene) {
       fightScene.update(now, dt, app.fight, app.me, s.players);

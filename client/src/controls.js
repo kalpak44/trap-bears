@@ -9,6 +9,7 @@ export class Controls {
     this.b = 0;
     this.bHeld = false;
     this.guard = false;
+    this.s = 0;
     this.keys = new Set();
     this.onA = () => {};
     this.onB = () => {};
@@ -64,6 +65,10 @@ export class Controls {
     const release = () => (this.bHeld = false);
     b.addEventListener('pointerup', release);
     b.addEventListener('pointercancel', release);
+    document.getElementById('btn-search').addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      this.s++;
+    });
     const guard = document.getElementById('btn-guard');
     guard.addEventListener('pointerdown', (e) => {
       e.preventDefault();
@@ -93,6 +98,7 @@ export class Controls {
       if (e.code === 'Space' || e.code === 'KeyJ') this.pressA();
       if (e.code === 'KeyK' || e.code === 'ShiftLeft') this.pressB();
       if (e.code === 'KeyL') this.guard = true;
+      if (e.code === 'KeyF') this.s++;
     });
     window.addEventListener('keyup', (e) => {
       if (map[e.code]) this.keys.delete(map[e.code]);

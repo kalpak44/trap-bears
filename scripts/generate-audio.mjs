@@ -89,8 +89,7 @@ async function music(name, prompt) {
   console.log(`music ${name}`);
 }
 
-async function voice(text, index, style, voiceName) {
-  const name = `v${String(index).padStart(2, '0')}.mp3`;
+async function voice(text, name, style, voiceName) {
   const file = path.join(OUT, name);
   if (existsSync(file) && !FORCE) return name;
   const pcm = await stream({
@@ -120,8 +119,20 @@ if (!ONLY || ONLY === 'voices') {
   const manifestPath = path.join(OUT, 'voices.json');
   const manifest = existsSync(manifestPath) && !FORCE ? JSON.parse(readFileSync(manifestPath, 'utf8')) : {};
   const lines = [...new Set(Object.values(LINES).flat())];
-  let i = 0;
-  for (const text of lines) manifest[text] = await voice(text, i++, VOICE_STYLE, 'coral');
-  for (const text of ANNOUNCEMENTS) manifest[text] = await voice(text, i++, ANNOUNCER_STYLE, 'verse');
+  // File names are kept per line, so adding a line never reassigns another line's clip.
+  const used = new Set(Object.values(manifest));
+  let next = 0;
+  const freshName = () => {
+    while (used.has(`v${String(next).padStart(2, '0')}.mp3`)) next++;
+    const name = `v${String(next).padStart(2, '0')}.mp3`;
+    used.add(name);
+    return name;
+  };
+  const wanted = new Map([...lines.map((t) => [t, 'coral']), ...ANNOUNCEMENTS.map((t) => [t, 'verse'])]);
+  for (const text of Object.keys(manifest)) if (!wanted.has(text)) delete manifest[text];
+  for (const [text, voiceName] of wanted) {
+    const name = manifest[text] ?? freshName();
+    manifest[text] = await voice(text, name, voiceName === 'verse' ? ANNOUNCER_STYLE : VOICE_STYLE, voiceName);
+  }
   writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 }
