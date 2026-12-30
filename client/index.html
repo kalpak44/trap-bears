@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#2a1d4e" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <title>Мишки-ловушки</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@500;700;800;900&display=swap" rel="stylesheet" />
+  </head>
+  <body>
+    <canvas id="scene"></canvas>
+    <div id="torch"></div>
+
+    <!-- Home -->
+    <section id="home" class="screen">
+      <div class="logo">
+        <span class="logo-top">Мишки</span>
+        <span class="logo-bottom">ловушки</span>
+      </div>
+      <div class="card home-card">
+        <label class="field">
+          <span>Как зовут твоего мишку?</span>
+          <input id="name" maxlength="14" autocomplete="off" placeholder="Мишка" />
+        </label>
+        <button id="create" class="btn btn-yellow btn-big">Создать игру</button>
+        <div class="join-row">
+          <input id="code" maxlength="4" autocomplete="off" placeholder="КОД" />
+          <button id="join" class="btn btn-blue">Войти</button>
+        </div>
+        <p id="home-error" class="error"></p>
+      </div>
+      <button id="rules-btn" class="btn-round btn-yellow" aria-label="Правила">?</button>
+    </section>
+
+    <!-- Rules -->
+    <section id="rules" class="screen modal hidden">
+      <div class="card rules-card">
+        <h2>Как играть</h2>
+        <ol>
+          <li>
+            <b>Сбор.</b> Каждый мишка в своей зоне. Собирай лопаты, листья, бананы и другие штуки — и можешь сразу ставить ловушки у себя.
+          </li>
+          <li>
+            <b>Ловушки.</b> Ворота открываются! Ставь ловушки кнопкой <b>A</b>, выбирай вещь нажатием на неё. Каждая ловушка прячется среди
+            двух фальшивых кучек — <b>B</b> прыжок поможет, если угадаешь! Встретил мишку — драка!
+          </li>
+          <li><b>Побег.</b> Открывается выход в центре. Кто первый добежит — тот победил!</li>
+        </ol>
+        <p>Можно победить и раньше — если остальные мишки уснут или вылетят из игры.</p>
+        <button class="btn btn-yellow close-modal">Понятно!</button>
+      </div>
+    </section>
+
+    <!-- Lobby + dressing room -->
+    <section id="lobby" class="screen hidden">
+      <div class="lobby-left">
+        <div class="room-code">
+          <span>Комната</span>
+          <b id="room-code">----</b>
+          <button id="share" class="btn btn-small btn-blue">Позвать друзей</button>
+        </div>
+        <ul id="roster" class="roster"></ul>
+        <div class="lobby-actions">
+          <button id="random" class="btn btn-yellow btn-icon"><span>🎲</span>Случайно</button>
+          <button id="ready" class="btn btn-green btn-big">Я готов!</button>
+        </div>
+        <p id="lobby-hint" class="hint"></p>
+      </div>
+      <div class="wardrobe card">
+        <nav id="tabs" class="tabs"></nav>
+        <div id="options" class="options"></div>
+      </div>
+      <button id="leave-lobby" class="btn-round btn-red" aria-label="Выйти">✕</button>
+    </section>
+
+    <div id="countdown" class="countdown hidden"></div>
+
+    <!-- In-game HUD -->
+    <section id="hud" class="hidden">
+      <div class="hud-top">
+        <div class="hp">
+          <span class="heart">❤</span>
+          <div class="hp-bar"><div id="hp-fill"></div></div>
+        </div>
+        <div class="phase">
+          <span id="phase-name"></span>
+          <b id="phase-timer"></b>
+        </div>
+        <div class="hud-right">
+          <button id="mute" class="btn-round btn-small-round" aria-label="Звук">🔊</button>
+        </div>
+      </div>
+      <div id="tags"></div>
+      <div id="joystick" class="joystick"><div class="stick"></div></div>
+      <div id="inventory" class="inventory"></div>
+      <div class="buttons">
+        <button id="btn-b" class="pad pad-b"><span>B</span><small id="b-label">прыжок</small></button>
+        <button id="btn-a" class="pad pad-a"><span>A</span><small id="a-label">поставить</small></button>
+      </div>
+      <div id="toast" class="toast"></div>
+      <div id="spectate" class="spectate hidden">Ты наблюдаешь 👻</div>
+    </section>
+
+    <!-- Capture cutscene -->
+    <div id="cutscene" class="cutscene hidden">
+      <div class="bar top"></div>
+      <div class="bar bottom"></div>
+      <div id="cut-caption" class="cut-caption"></div>
+    </div>
+
+    <!-- Fight -->
+    <section id="fight" class="hidden">
+      <div class="fight-top">
+        <div class="fighter left">
+          <b id="f-name-a"></b>
+          <div class="fbar"><div id="f-hp-a"></div></div>
+        </div>
+        <div id="f-timer" class="f-timer">9</div>
+        <div class="fighter right">
+          <b id="f-name-b"></b>
+          <div class="fbar"><div id="f-hp-b"></div></div>
+        </div>
+      </div>
+      <div id="f-banner" class="f-banner">БОЙ!</div>
+      <div id="f-pops"></div>
+    </section>
+
+    <!-- Game over -->
+    <section id="over" class="screen hidden">
+      <div class="card over-card">
+        <h1 id="over-title"></h1>
+        <p id="over-reason"></p>
+        <button id="again" class="btn btn-yellow btn-big">Ещё раз!</button>
+        <button id="leave" class="btn btn-blue">Выйти</button>
+      </div>
+    </section>
+
+    <div id="rotate" class="rotate">Поверни телефон 📱↻</div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

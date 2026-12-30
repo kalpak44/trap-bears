@@ -1,0 +1,624 @@
+import './style.css';
+import * as THREE from 'three';
+import { PHASE, PLAYER, PICKUP, TRAP, TICK_MS } from '../../shared/constants.js';
+import { generateMaze } from '../../shared/maze.js';
+import { move } from '../../shared/physics.js';
+import { ITEMS } from '../../shared/items.js';
+import { LOOK_OPTIONS, LOOK_SLOTS, randomLook } from '../../shared/looks.js';
+import { buildBear, animateBear, mat } from './bear.js';
+import { World } from './world.js';
+import { FightScene } from './fight.js';
+import { Controls } from './controls.js';
+import { Audio, localStorageGet, localStorageSet } from './audio.js';
+import { Net } from './net.js';
+
+const $ = (id) => document.getElementById(id);
+
+const PHASE_NAMES = { gather: 'Собирай вещи!', hunt: 'Ставь ловушки!', escape: 'Беги к выходу!' };
+const TABS = [
+  { slot: 'fur', label: 'Мех', icon: '🐻' },
+  { slot: 'hat', label: 'Шапка', icon: '🎩' },
+  { slot: 'eyes', label: 'Глаза', icon: '👀' },
+  { slot: 'outfit', label: 'Одежда', icon: '👕' },
+  { slot: 'extra', label: 'Штучки', icon: '🎀' },
+];
+const REASONS = { last: 'Остался последним!', exit: 'Первым добежал до выхода!', time: 'Был ближе всех к выходу!' };
+const SCENE_SFX = {
+  pit: 'fall',
+  banana: 'slip',
+  honey: 'buzz',
+  net: 'net',
+  swatter: 'splat',
+  magnet: 'magnet',
+  vacuum: 'whoosh',
+  saved: 'whoosh',
+  ko: 'ko',
+  door: 'door',
+  gates: 'gong',
+};
+
+// --- Setup ---------------------------------------------------------------------------
+
+const canvas = $('scene');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+const world = new World(renderer);
+const fightScene = new FightScene(renderer);
+const controls = new Controls();
+const audio = new Audio();
+
+let token = localStorageGet('token');
+if (!token) {
+  token = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
+  localStorageSet('token', token);
+}
+
+const app = {
+  screen: 'home',
+  me: null,
+  code: null,
+  lobby: null,
+  look: loadLook(),
+  tab: 'fur',
+  maze: null,
+  roster: [],
+  state: null,
+  pred: null,
+  fight: null,
+  over: null,
+  lastInput: 0,
+};
+
+const net = new Net(token, onMessage, () => {});
+
+// --- Lobby preview: your bear on a little stage ---------------------------------------
+
+const preview = new THREE.Scene();
+preview.background = new THREE.Color('#4b6fff');
+preview.add(new THREE.HemisphereLight('#ffffff', '#6f5a3a', 1.5));
+const pSun = new THREE.DirectionalLight('#fff1d6', 1.1);
+pSun.position.set(2, 4, 5);
+preview.add(pSun);
+const stage = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.2, 0.3, 24), mat('#ffd23f'));
+stage.position.y = -0.15;
+preview.add(stage);
+const grass = new THREE.Mesh(new THREE.CircleGeometry(20, 24), mat('#5ec24a'));
+grass.rotation.x = -Math.PI / 2;
+grass.position.y = -0.3;
+preview.add(grass);
+const pCam = new THREE.PerspectiveCamera(36, 1, 0.1, 100);
+let previewBear = null;
+
+function refreshPreview() {
+  if (previewBear) preview.remove(previewBear);
+  previewBear = buildBear(app.look);
+  previewBear.scale.setScalar(0.8);
+  preview.add(previewBear);
+}
+
+// Thumbnails come from a tiny second renderer, re-drawn whenever the look changes.
+const thumbRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+thumbRenderer.setSize(144, 144);
+thumbRenderer.outputColorSpace = THREE.SRGBColorSpace;
+const thumbScene = new THREE.Scene();
+thumbScene.add(new THREE.HemisphereLight('#ffffff', '#6f5a3a', 1.6));
+const tSun = new THREE.DirectionalLight('#ffffff', 1);
+tSun.position.set(2, 3, 5);
+thumbScene.add(tSun);
+const thumbCam = new THREE.PerspectiveCamera(30, 1, 0.1, 50);
+const thumbCache = new Map();
+
+function thumbnail(look, slot) {
+  const key = JSON.stringify(look) + slot;
+  if (thumbCache.has(key)) return thumbCache.get(key);
+  const bear = buildBear(look);
+  bear.rotation.y = -0.4;
+  thumbScene.add(bear);
+  const close = slot === 'hat' || slot === 'eyes';
+  thumbCam.position.set(close ? 0.9 : 1.4, close ? 2.0 : 1.4, close ? 2.6 : 4.4);
+  thumbCam.lookAt(0, close ? 1.75 : 1.1, 0);
+  thumbRenderer.render(thumbScene, thumbCam);
+  thumbScene.remove(bear);
+  const url = thumbRenderer.domElement.toDataURL();
+  thumbCache.set(key, url);
+  return url;
+}
+
+// --- Screens -------------------------------------------------------------------------
+
+function show(screen) {
+  app.screen = screen;
+  for (const id of ['home', 'lobby', 'hud', 'over', 'fight']) $(id).classList.toggle('hidden', !visibleOn(id, screen));
+  $('torch').classList.toggle('on', screen === 'game' && !app.fight);
+}
+
+function visibleOn(id, screen) {
+  if (id === 'home') return screen === 'home';
+  if (id === 'lobby') return screen === 'lobby';
+  if (id === 'hud') return screen === 'game' && !app.fight;
+  if (id === 'fight') return screen === 'game' && Boolean(app.fight);
+  if (id === 'over') return screen === 'over';
+  return false;
+}
+
+$('name').value = localStorageGet('name') ?? '';
+const params = new URLSearchParams(location.search);
+if (params.get('room')) $('code').value = params.get('room').toUpperCase().slice(0, 4);
+
+function myName() {
+  const n = $('name').value.trim();
+  localStorageSet('name', n);
+  return n;
+}
+
+$('create').onclick = () => {
+  audio.unlock();
+  net.hello(myName());
+  net.send({ t: 'create' });
+};
+$('join').onclick = () => {
+  audio.unlock();
+  const code = $('code').value.trim().toUpperCase();
+  if (code.length !== 4) return ($('home-error').textContent = 'Код — это 4 буквы');
+  net.hello(myName());
+  net.send({ t: 'join', code });
+};
+$('rules-btn').onclick = () => $('rules').classList.remove('hidden');
+for (const b of document.querySelectorAll('.close-modal')) b.onclick = () => $('rules').classList.add('hidden');
+
+$('random').onclick = () => {
+  app.look = randomLook();
+  sendLook();
+  audio.sfx('boing');
+};
+$('ready').onclick = () => {
+  audio.unlock();
+  const me = app.lobby?.players.find((p) => p.id === app.me);
+  net.send({ t: 'ready', ready: !me?.ready });
+  audio.sfx('pickup');
+};
+$('share').onclick = async () => {
+  const url = `${location.origin}/?room=${app.code}`;
+  try {
+    if (navigator.share) await navigator.share({ title: 'Мишки-ловушки', text: `Заходи в комнату ${app.code}!`, url });
+    else {
+      await navigator.clipboard.writeText(url);
+      toast('Ссылка скопирована!');
+    }
+  } catch {
+    /* the share sheet was dismissed */
+  }
+};
+const leave = () => {
+  net.send({ t: 'leave' });
+  net.room = null;
+  app.code = null;
+  app.maze = null;
+  world.clear();
+  history.replaceState(null, '', '/');
+  audio.music('menu');
+  show('home');
+};
+$('leave-lobby').onclick = leave;
+$('leave').onclick = leave;
+$('again').onclick = () => net.send({ t: 'again' });
+$('mute').onclick = () => ($('mute').textContent = audio.toggleMute() ? '🔇' : '🔊');
+document.addEventListener('pointerdown', () => audio.unlock(), { passive: true });
+
+function sendLook() {
+  localStorageSet('look', JSON.stringify(app.look));
+  net.send({ t: 'look', look: app.look });
+  refreshPreview();
+  renderOptions();
+}
+
+function renderTabs() {
+  $('tabs').innerHTML = '';
+  for (const t of TABS) {
+    const b = document.createElement('button');
+    b.className = t.slot === app.tab ? 'on' : '';
+    b.innerHTML = `<span>${t.icon}</span>${t.label}`;
+    b.onclick = () => {
+      app.tab = t.slot;
+      renderTabs();
+      renderOptions();
+    };
+    $('tabs').appendChild(b);
+  }
+}
+
+function renderOptions() {
+  const box = $('options');
+  box.innerHTML = '';
+  for (const o of LOOK_OPTIONS[app.tab]) {
+    const b = document.createElement('button');
+    b.className = `option${app.look[app.tab] === o.id ? ' on' : ''}`;
+    const img = document.createElement('img');
+    img.alt = '';
+    img.src = thumbnail({ ...app.look, [app.tab]: o.id }, app.tab);
+    b.append(img, o.label);
+    b.onclick = () => {
+      app.look = { ...app.look, [app.tab]: o.id };
+      sendLook();
+      audio.sfx('pickup');
+    };
+    box.appendChild(b);
+  }
+}
+
+function renderLobby() {
+  const l = app.lobby;
+  $('room-code').textContent = l.code;
+  $('roster').innerHTML = '';
+  for (const p of l.players) {
+    const li = document.createElement('li');
+    li.className = `${p.ready ? 'ready' : ''} ${p.connected ? '' : 'offline'}`;
+    li.textContent = `${p.ready ? '✅ ' : '⏳ '}${p.name}${p.id === app.me ? ' (ты)' : ''}`;
+    $('roster').appendChild(li);
+  }
+  const me = l.players.find((p) => p.id === app.me);
+  $('ready').classList.toggle('on', Boolean(me?.ready));
+  $('ready').textContent = me?.ready ? 'Не готов' : 'Я готов!';
+  const n = l.players.length;
+  $('lobby-hint').textContent =
+    n < 2
+      ? 'Нужен ещё хотя бы один мишка. Позови друга!'
+      : l.players.every((p) => p.ready)
+        ? 'Все готовы!'
+        : 'Игра начнётся, когда все нажмут «Я готов!»';
+  const cd = $('countdown');
+  if (l.phase === PHASE.COUNTDOWN) {
+    cd.classList.remove('hidden');
+    startCountdown(l.countdownEndsAt - l.g);
+  } else {
+    cd.classList.add('hidden');
+    clearInterval(app.countdownTimer);
+  }
+}
+
+function startCountdown(ms) {
+  clearInterval(app.countdownTimer);
+  const end = performance.now() + ms;
+  let last = null;
+  const tick = () => {
+    const left = Math.ceil((end - performance.now()) / 1000);
+    const text = left > 0 ? String(left) : 'Вперёд!';
+    if (text !== last) {
+      last = text;
+      const cd = $('countdown');
+      cd.textContent = text;
+      cd.style.animation = 'none';
+      void cd.offsetWidth;
+      cd.style.animation = '';
+      audio.sfx(left > 0 ? 'beep' : 'go');
+    }
+    if (left <= 0) clearInterval(app.countdownTimer);
+  };
+  tick();
+  app.countdownTimer = setInterval(tick, 100);
+}
+
+function toast(text, ms = 1800) {
+  const t = $('toast');
+  t.textContent = text;
+  t.classList.add('show');
+  clearTimeout(app.toastTimer);
+  app.toastTimer = setTimeout(() => t.classList.remove('show'), ms);
+}
+
+// --- Messages ------------------------------------------------------------------------
+
+function onMessage(m) {
+  switch (m.t) {
+    case 'joined':
+      app.me = m.you;
+      app.code = m.code;
+      net.room = m.code;
+      $('home-error').textContent = '';
+      history.replaceState(null, '', `/?room=${m.code}`);
+      net.send({ t: 'look', look: app.look });
+      break;
+    case 'error':
+      $('home-error').textContent = m.msg;
+      if (app.screen !== 'home') toast(m.msg);
+      net.room = null;
+      break;
+    case 'lobby':
+      app.lobby = m;
+      if (m.phase === PHASE.LOBBY || m.phase === PHASE.COUNTDOWN) {
+        if (app.screen !== 'lobby') {
+          world.clear();
+          app.maze = null;
+          app.fight = null;
+          refreshPreview();
+          renderTabs();
+          renderOptions();
+          show('lobby');
+          audio.music('menu');
+        }
+        renderLobby();
+      }
+      break;
+    case 'start':
+      $('countdown').classList.add('hidden');
+      app.me = m.you;
+      app.maze = generateMaze(m.seed, m.q);
+      app.roster = m.roster;
+      app.state = null;
+      app.pred = null;
+      app.over = null;
+      world.build(app.maze, m.roster, m.you);
+      show('game');
+      break;
+    case 'state':
+      onState(m);
+      break;
+    case 'ev':
+      for (const e of m.list) onEvent(e);
+      break;
+    default:
+      break;
+  }
+}
+
+function onState(s) {
+  const prevPhase = app.state?.phase;
+  app.state = s;
+  world.applyState(s, app.me);
+  const me = s.players.find((p) => p.id === app.me);
+  if (me) {
+    if (!app.pred || me.state !== 'free' || s.frozen || Math.hypot(app.pred.x - me.x, app.pred.y - me.y) > 0.9) {
+      app.pred = { x: me.x, y: me.y };
+    } else {
+      app.pred.x += (me.x - app.pred.x) * 0.08;
+      app.pred.y += (me.y - app.pred.y) * 0.08;
+    }
+  }
+  for (const e of s.ev) onEvent(e);
+
+  const fight = s.fights.find((f) => f.a === app.me || f.b === app.me);
+  if (fight && !app.fight) {
+    const foeId = fight.a === app.me ? fight.b : fight.a;
+    const r = (id) => app.roster.find((x) => x.id === id);
+    fightScene.start(r(app.me).look, r(foeId).look, r(app.me).name, r(foeId).name);
+  }
+  app.fight = fight ?? null;
+  if (app.screen === 'game') show('game');
+
+  if (s.phase !== prevPhase) {
+    if (s.phase === PHASE.OVER) setTimeout(() => showOver(s), 1200);
+    $('torch').classList.toggle('wide', s.phase === PHASE.ESCAPE);
+  }
+  updateHud(s, me);
+  pickMusic(s, me);
+}
+
+function pickMusic(s, me) {
+  if (s.phase === PHASE.OVER) return audio.music('victory');
+  if (app.fight) return audio.music('fight');
+  if (!me) return;
+  audio.music(s.phase === PHASE.GATHER ? 'gather' : s.phase === PHASE.HUNT ? 'hunt' : 'escape');
+}
+
+function onEvent(e) {
+  const name = (id) => app.roster.find((r) => r.id === id)?.name ?? '';
+  switch (e.kind) {
+    case 'say':
+      world.say(e.id, e.text);
+      if (!audio.voice(e.text) && e.id === app.me) audio.sfx('boing');
+      break;
+    case 'cutscene':
+      world.startCutscene(e);
+      $('cutscene').classList.remove('hidden');
+      document.body.classList.add('cine');
+      $('cut-caption').textContent = e.caption;
+      audio.sfx(SCENE_SFX[e.scene] ?? 'boing');
+      if (e.scene === 'door' || e.scene === 'gates') audio.voice(e.caption);
+      clearTimeout(app.cutTimer);
+      app.cutTimer = setTimeout(() => {
+        $('cutscene').classList.add('hidden');
+        document.body.classList.remove('cine');
+      }, e.ms);
+      break;
+    case 'pickup':
+      if (e.id === app.me) {
+        audio.sfx('pickup');
+        toast(`${ITEMS[e.item].icon} ${ITEMS[e.item].label}: ${ITEMS[e.item].hint}`);
+      }
+      break;
+    case 'placed': {
+      world.placed(e.id, e.item, e.x, e.y);
+      // Loud for the bear placing it, faint for anyone close enough to overhear.
+      const me = app.state?.players.find((p) => p.id === app.me);
+      const near = me && Math.hypot(me.x - e.x, me.y - e.y) < 4;
+      if (e.id === app.me || near) audio.sfx(`place_${e.item}`, e.id === app.me ? 1 : 0.35);
+      break;
+    }
+    case 'occupied':
+      toast('Тут уже что-то есть');
+      audio.sfx('nope');
+      break;
+    case 'hint':
+      toast(`${ITEMS[e.item].icon} ${ITEMS[e.item].hint}`);
+      break;
+    case 'phase':
+      if (e.phase === PHASE.GATHER) toast('Собирай вещи в своей зоне!', 2500);
+      break;
+    case 'fight':
+      if (e.a === app.me || e.b === app.me) audio.sfx('gong');
+      break;
+    case 'hit':
+      fightScene.onEvent(e, app.me);
+      if (e.by === app.me || e.to === app.me) audio.sfx(e.crit ? 'crit' : 'bonk');
+      break;
+    case 'blocked':
+    case 'guardbreak':
+      fightScene.onEvent(e, app.me);
+      audio.sfx('block');
+      break;
+    case 'jump':
+      if (e.id === app.me) audio.sfx('boing');
+      break;
+    case 'windup':
+      if (e.id === app.me) audio.sfx('whiff');
+      break;
+    case 'fightEnd':
+      if ((e.a === app.me || e.b === app.me) && e.loser) toast(e.loser === app.me ? 'Голова кружится…' : 'Отбился!');
+      break;
+    case 'free':
+      if (e.id === app.me) toast('Свобода!');
+      break;
+    case 'left':
+      toast(`${name(e.id)} ушёл`);
+      break;
+    case 'over':
+      app.over = e;
+      break;
+    default:
+      break;
+  }
+}
+
+function showOver(s) {
+  if (app.state?.phase !== PHASE.OVER) return;
+  const e = app.over ?? { winner: s.winner, reason: 'last' };
+  const won = e.winner === app.me;
+  $('over-title').textContent = !e.winner ? 'Ничья!' : won ? 'Ты победил! 🏆' : `Победил ${e.name ?? ''}!`;
+  $('over-reason').textContent = REASONS[e.reason] ?? '';
+  show('over');
+}
+
+function updateHud(s, me) {
+  if (!me) return;
+  const pct = Math.max(0, me.hp / PLAYER.maxHp) * 100;
+  $('hp-fill').style.width = `${pct}%`;
+  $('hp-fill').classList.toggle('low', pct <= 30);
+  $('phase-name').textContent = PHASE_NAMES[s.phase] ?? '';
+  const left = Math.ceil(s.left / 1000);
+  $('phase-timer').textContent = s.phase === PHASE.OVER ? '' : `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+  document.querySelector('.phase').classList.toggle('urgent', left <= 10 && s.phase !== PHASE.OVER);
+  $('spectate').classList.toggle('hidden', me.alive || s.phase === PHASE.OVER);
+
+  const inv = $('inventory');
+  const sig = JSON.stringify([s.inv, s.sel]);
+  if (inv.dataset.sig !== sig) {
+    inv.dataset.sig = sig;
+    inv.innerHTML = '';
+    s.inv.forEach((it, i) => {
+      const d = document.createElement('div');
+      d.className = `slot${i === s.sel ? ' on' : ''}`;
+      d.textContent = ITEMS[it.type].icon;
+      if (it.uses > 1) d.insertAdjacentHTML('beforeend', `<small>${it.uses}</small>`);
+      d.onpointerdown = (ev) => {
+        ev.stopPropagation();
+        net.send({ t: 'select', slot: i });
+      };
+      inv.appendChild(d);
+    });
+  }
+  const held = s.inv[s.sel];
+  $('a-label').textContent = app.fight ? 'бац!' : !held ? 'помахать' : ITEMS[held.type].kind === 'trap' ? 'поставить' : 'что это?';
+  $('b-label').textContent = app.fight ? 'блок' : 'прыжок';
+}
+
+// Q and E switch items on a keyboard; on a phone the bag slots are tapped instead.
+window.addEventListener('keydown', (e) => {
+  const inv = app.state?.inv;
+  if (!inv?.length || e.repeat || e.target.tagName === 'INPUT') return;
+  const step = e.code === 'KeyE' ? 1 : e.code === 'KeyQ' ? -1 : 0;
+  if (step) net.send({ t: 'select', slot: (app.state.sel + step + inv.length) % inv.length });
+});
+
+// --- Loop ----------------------------------------------------------------------------
+
+function resize() {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  renderer.setSize(w, h, false);
+  world.resize(w, h);
+  fightScene.resize(w, h);
+  pCam.aspect = w / h;
+  pCam.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+resize();
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  const s = app.state;
+
+  if (app.screen === 'game' || app.screen === 'over') {
+    if (s && app.pred && !s.frozen && (s.phase === PHASE.GATHER || s.phase === PHASE.HUNT || s.phase === PHASE.ESCAPE)) {
+      const me = s.players.find((p) => p.id === app.me);
+      const v = controls.vector();
+      if (me?.state === 'free' && (v.x || v.y)) {
+        let speed = PLAYER.speed;
+        if (me.fast) speed *= PICKUP.speedFactor;
+        if (me.slow) speed *= TRAP.magnet.slowFactor;
+        const r = move(app.maze, app.pred, v.x * speed * dt, v.y * speed * dt, PLAYER.radius, s.phase);
+        app.pred = { x: r.x, y: r.y };
+        const p = world.players.get(app.me);
+        if (p) p.dir = Math.atan2(v.y, v.x);
+      }
+      world.predictMe(app.me, app.pred);
+    }
+    if (now - app.lastInput >= TICK_MS) {
+      app.lastInput = now;
+      const v = controls.vector();
+      net.send({ t: 'input', mx: round(v.x), my: round(v.y), a: controls.a, b: controls.b, bh: controls.bHeld });
+    }
+    if (app.fight && !world.cutscene) {
+      fightScene.update(now, dt, app.fight, app.me, s.players);
+    } else {
+      const winner = s?.phase === PHASE.OVER ? s.winner : null;
+      if (winner) {
+        const w = world.players.get(winner);
+        if (w) w.override = { y: 0, mode: 'dance', spin: 0, scaleY: 1, scale: 1 };
+      }
+      world.update(now, dt, s, app.me, winner ?? spectateTarget(s));
+    }
+  } else if (app.screen === 'lobby' || app.screen === 'home') {
+    if (previewBear) {
+      previewBear.rotation.y = Math.sin(now / 1400) * 0.6;
+      animateBear(previewBear, now / 1000, 0, 'dance');
+      const wide = pCam.aspect > 1;
+      pCam.position.set(wide ? 2.1 : 0, 1.7, wide ? 8.2 : 9);
+      pCam.lookAt(wide ? 2.1 : 0, 1.0, 0);
+      previewBear.position.x = wide ? -0.6 : 0;
+      renderer.render(preview, pCam);
+    } else {
+      renderer.setClearColor('#2a1d4e');
+      renderer.clear();
+    }
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// A bear that is out watches whoever is still playing.
+function spectateTarget(s) {
+  const me = s?.players.find((p) => p.id === app.me);
+  if (!me || me.alive) return null;
+  return s.players.find((p) => p.alive)?.id ?? null;
+}
+
+function round(n) {
+  return Math.round(n * 100) / 100;
+}
+
+function loadLook() {
+  try {
+    const l = JSON.parse(localStorageGet('look'));
+    if (l && LOOK_SLOTS.every((k) => typeof l[k] === 'string')) return l;
+  } catch {
+    /* first visit */
+  }
+  return randomLook();
+}
+
+show('home');
+audio.music('menu');

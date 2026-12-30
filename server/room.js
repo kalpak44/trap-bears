@@ -1,0 +1,860 @@
+import {
+  PHASE,
+  PHASE_MS,
+  PLAYER,
+  TRAP,
+  FIGHT,
+  PICKUP,
+  TILE,
+  MIN_PLAYERS,
+  MAX_PLAYERS,
+  CUTSCENE_MS,
+  JUMP,
+  KO_CUTSCENE_MS,
+  GATES_CUTSCENE_MS,
+  DOOR_CUTSCENE_MS,
+  DISCONNECT_GRACE_MS,
+} from '../shared/constants.js';
+import { generateMaze, mirror, tileAt, zoneOf } from '../shared/maze.js';
+import { move, clampInput } from '../shared/physics.js';
+import { ITEMS, ZONE_LOADOUT, HUNT_LOADOUT, RESPAWN_LOADOUT } from '../shared/items.js';
+import { defaultLook, sanitizeLook } from '../shared/looks.js';
+import { LINES, caption } from './lines.js';
+
+// Two players face each other across a neutral zone; three or four fill zones in order.
+const SLOT_ORDER = { 2: [0, 3], 3: [0, 1, 2], 4: [0, 1, 2, 3] };
+
+// Every placed trap hides among identical disguise patches; leaves place patches alone.
+const MASKS_PER_TRAP = 2;
+const MASKS_PER_BLUFF = 3;
+const MASK_REACH = 3;
+
+// Shortens every phase for local testing; production leaves it unset.
+const PHASE_SCALE = Number(process.env.PHASE_SCALE ?? 1) || 1;
+const phaseMs = (name) => PHASE_MS[name] * PHASE_SCALE;
+
+// A single long stall (GC, a busy node) must not teleport bears through walls.
+const MAX_STEP_MS = 100;
+
+const center = (t) => t + 0.5;
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+
+export class Room {
+  constructor({ code, send, rand = Math.random, now = () => Date.now() }) {
+    this.code = code;
+    this.sendTo = send;
+    this.rand = rand;
+    this.now = now;
+    this.players = new Map();
+    this.phase = PHASE.LOBBY;
+    this.phaseEndsAt = 0;
+    this.g = 0;
+    this.lastReal = now();
+    this.maze = null;
+    this.items = new Map();
+    this.traps = new Map();
+    this.fights = new Map();
+    this.cutscene = null;
+    this.cutsceneQueue = [];
+    this.events = [];
+    this.nextId = 1;
+    this.emptySince = now();
+    this.winner = null;
+  }
+
+  // --- Membership --------------------------------------------------------------------
+
+  join(token, name) {
+    let p = [...this.players.values()].find((x) => x.token === token);
+    if (p) {
+      p.connected = true;
+      p.disconnectedAt = null;
+      if (name) p.name = cleanName(name, p.name);
+    } else {
+      if (this.phase !== PHASE.LOBBY && this.phase !== PHASE.COUNTDOWN) return { error: 'Игра уже идёт' };
+      if (this.players.size >= MAX_PLAYERS) return { error: 'Комната полная' };
+      const index = this.players.size;
+      p = {
+        id: `p${this.nextId++}`,
+        token,
+        name: cleanName(name, `Мишка ${index + 1}`),
+        look: defaultLook(index),
+        ready: false,
+        connected: true,
+        disconnectedAt: null,
+        slot: -1,
+        input: { mx: 0, my: 0, a: 0, b: 0, bh: false },
+      };
+      this.players.set(p.id, p);
+      if (this.phase === PHASE.COUNTDOWN) this.phase = PHASE.LOBBY;
+    }
+    this.emptySince = null;
+    this.broadcastLobby();
+    return { player: p };
+  }
+
+  // Sent once the caller has registered the player's socket, so a reconnecting bear
+  // lands back in the running game.
+  resync(id) {
+    const p = this.players.get(id);
+    if (!p) return;
+    this.sendTo(p.id, { t: 'joined', code: this.code, you: p.id });
+    if (this.inGame() || this.phase === PHASE.OVER) this.sendStart(p);
+    this.broadcastLobby();
+  }
+
+  leave(id) {
+    const p = this.players.get(id);
+    if (!p) return;
+    if (this.phase === PHASE.LOBBY || this.phase === PHASE.COUNTDOWN || this.phase === PHASE.OVER) {
+      this.players.delete(id);
+      if (this.phase === PHASE.COUNTDOWN) this.phase = PHASE.LOBBY;
+    } else {
+      p.connected = false;
+      p.disconnectedAt = this.now();
+      p.input = { ...p.input, mx: 0, my: 0, bh: false };
+    }
+    if (![...this.players.values()].some((x) => x.connected)) this.emptySince = this.now();
+    this.broadcastLobby();
+  }
+
+  isEmpty() {
+    return ![...this.players.values()].some((x) => x.connected);
+  }
+
+  // --- Client messages ---------------------------------------------------------------
+
+  handle(id, msg) {
+    const p = this.players.get(id);
+    if (!p || !msg || typeof msg !== 'object') return;
+    switch (msg.t) {
+      case 'look':
+        if (this.phase === PHASE.LOBBY || this.phase === PHASE.COUNTDOWN) {
+          p.look = sanitizeLook(msg.look, p.look);
+          this.broadcastLobby();
+        }
+        break;
+      case 'name':
+        if (this.phase === PHASE.LOBBY) {
+          p.name = cleanName(msg.name, p.name);
+          this.broadcastLobby();
+        }
+        break;
+      case 'ready':
+        if (this.phase === PHASE.LOBBY || this.phase === PHASE.COUNTDOWN) {
+          p.ready = Boolean(msg.ready);
+          this.checkStart();
+          this.broadcastLobby();
+        }
+        break;
+      case 'input': {
+        const { x, y } = clampInput(Number(msg.mx), Number(msg.my));
+        p.input.mx = x;
+        p.input.my = y;
+        if (Number.isInteger(msg.a)) p.input.a = msg.a;
+        if (Number.isInteger(msg.b)) p.input.b = msg.b;
+        p.input.bh = Boolean(msg.bh);
+        break;
+      }
+      case 'select':
+        if (Number.isInteger(msg.slot) && msg.slot >= 0 && msg.slot < (p.inv?.length ?? 0)) p.sel = msg.slot;
+        break;
+      case 'again':
+        if (this.phase === PHASE.OVER) this.backToLobby();
+        break;
+      default:
+        break;
+    }
+  }
+
+  // --- Lobby -------------------------------------------------------------------------
+
+  checkStart() {
+    const list = [...this.players.values()];
+    const allReady = list.length >= MIN_PLAYERS && list.every((p) => p.ready && p.connected);
+    if (allReady && this.phase === PHASE.LOBBY) {
+      this.phase = PHASE.COUNTDOWN;
+      this.phaseEndsAt = this.g + phaseMs('countdown');
+    } else if (!allReady && this.phase === PHASE.COUNTDOWN) {
+      this.phase = PHASE.LOBBY;
+    }
+  }
+
+  backToLobby() {
+    for (const [id, p] of this.players) {
+      if (!p.connected) this.players.delete(id);
+      else p.ready = false;
+    }
+    this.phase = PHASE.LOBBY;
+    this.maze = null;
+    this.items.clear();
+    this.traps.clear();
+    this.fights.clear();
+    this.cutscene = null;
+    this.cutsceneQueue = [];
+    this.winner = null;
+    this.broadcastLobby();
+  }
+
+  broadcastLobby() {
+    const msg = {
+      t: 'lobby',
+      code: this.code,
+      phase: this.phase,
+      g: this.g,
+      countdownEndsAt: this.phase === PHASE.COUNTDOWN ? this.phaseEndsAt : null,
+      players: [...this.players.values()].map((p) => ({
+        id: p.id,
+        name: p.name,
+        look: p.look,
+        ready: p.ready,
+        connected: p.connected,
+      })),
+    };
+    for (const p of this.players.values()) this.sendTo(p.id, msg);
+  }
+
+  inGame() {
+    return this.phase === PHASE.GATHER || this.phase === PHASE.HUNT || this.phase === PHASE.ESCAPE;
+  }
+
+  // --- Game setup --------------------------------------------------------------------
+
+  startGame() {
+    const seed = Math.floor(this.rand() * 2 ** 31);
+    this.maze = generateMaze(seed);
+    const list = [...this.players.values()];
+    const slots = SLOT_ORDER[list.length];
+    list.forEach((p, i) => {
+      const s = this.maze.spawns[slots[i]];
+      Object.assign(p, {
+        slot: slots[i],
+        x: center(s.x),
+        y: center(s.y),
+        dir: 0,
+        hp: PLAYER.maxHp,
+        alive: true,
+        state: 'free',
+        stateUntil: 0,
+        slowUntil: 0,
+        speedUntil: 0,
+        jumpUntil: 0,
+        jumpReadyAt: 0,
+        immuneUntil: 0,
+        slide: null,
+        inv: [],
+        sel: 0,
+        lastA: p.input.a,
+        lastB: p.input.b,
+        fight: null,
+      });
+    });
+    this.items.clear();
+    this.traps.clear();
+    this.fights.clear();
+    ZONE_LOADOUT.forEach((type, i) => this.placeMirrored(type, this.maze.itemSpots[i]));
+    this.phase = PHASE.GATHER;
+    this.phaseEndsAt = this.g + phaseMs('gather');
+    this.nextRespawnAt = Infinity;
+    for (const p of list) this.sendStart(p);
+    this.event({ kind: 'phase', phase: this.phase });
+  }
+
+  sendStart(p) {
+    this.sendTo(p.id, {
+      t: 'start',
+      seed: this.maze.seed,
+      q: this.maze.q,
+      you: p.id,
+      roster: [...this.players.values()].map((x) => ({ id: x.id, name: x.name, look: x.look, slot: x.slot })),
+    });
+  }
+
+  placeMirrored(type, spot) {
+    for (let zone = 0; zone < 4; zone++) {
+      const m = mirror(spot.x, spot.y, zone, this.maze.size);
+      const x = center(m.x);
+      const y = center(m.y);
+      if ([...this.items.values()].some((it) => it.x === x && it.y === y)) continue;
+      const id = `i${this.nextId++}`;
+      this.items.set(id, { id, type, x, y });
+    }
+  }
+
+  // --- Simulation --------------------------------------------------------------------
+
+  tick() {
+    const real = this.now();
+    const dt = Math.min(real - this.lastReal, MAX_STEP_MS);
+    this.lastReal = real;
+
+    if (this.cutscene) {
+      if (real < this.cutscene.untilReal) {
+        this.flush();
+        return;
+      }
+      this.cutscene = null;
+      this.startNextCutscene(real);
+      if (this.cutscene) {
+        this.flush();
+        return;
+      }
+    }
+
+    this.g += dt;
+    const g = this.g;
+
+    if (this.phase === PHASE.COUNTDOWN && g >= this.phaseEndsAt) this.startGame();
+    if (!this.inGame()) {
+      this.flush();
+      return;
+    }
+
+    if (g >= this.phaseEndsAt) this.advancePhase();
+    if (!this.inGame()) {
+      this.flush();
+      return;
+    }
+    if (g >= this.nextRespawnAt) this.respawn();
+
+    for (const p of this.players.values()) {
+      if (!p.connected && p.alive && real - p.disconnectedAt > DISCONNECT_GRACE_MS) {
+        this.endFightOf(p);
+        p.alive = false;
+        p.state = 'ko';
+        this.event({ kind: 'left', id: p.id });
+      }
+    }
+
+    for (const p of this.players.values()) if (p.alive) this.stepPlayer(p, dt);
+    this.detectFights();
+    for (const f of [...this.fights.values()]) this.stepFight(f);
+    this.checkWin();
+    this.flush();
+  }
+
+  advancePhase() {
+    if (this.phase === PHASE.GATHER) {
+      this.phase = PHASE.HUNT;
+      this.phaseEndsAt = this.g + phaseMs('hunt');
+      this.queueScene({ kind: 'gates', caption: 'Ворота открыты! Время ловушек!', ms: GATES_CUTSCENE_MS });
+      HUNT_LOADOUT.forEach((type, i) => this.placeMirrored(type, this.maze.itemSpots[ZONE_LOADOUT.length + i]));
+      this.respawn();
+    } else if (this.phase === PHASE.HUNT) {
+      this.phase = PHASE.ESCAPE;
+      this.phaseEndsAt = this.g + phaseMs('escape');
+      this.queueScene({ kind: 'door', caption: 'Выход открыт! Бегите!', ms: DOOR_CUTSCENE_MS });
+    } else if (this.phase === PHASE.ESCAPE) {
+      const exit = { x: center(this.maze.exit.x), y: center(this.maze.exit.y) };
+      const alive = this.alivePlayers().sort((a, b) => dist(a, exit) - dist(b, exit) || b.hp - a.hp);
+      this.finish(alive[0] ?? null, 'time');
+      return;
+    }
+    this.event({ kind: 'phase', phase: this.phase });
+  }
+
+  respawn() {
+    const spot = this.maze.respawnSpots[Math.floor(this.rand() * this.maze.respawnSpots.length)];
+    const type = RESPAWN_LOADOUT[Math.floor(this.rand() * RESPAWN_LOADOUT.length)];
+    this.placeMirrored(type, spot);
+    this.nextRespawnAt = this.g + PICKUP.respawnMs;
+  }
+
+  stepPlayer(p, dt) {
+    const g = this.g;
+    const aPressed = p.input.a !== p.lastA;
+    const bPressed = p.input.b !== p.lastB;
+    p.lastA = p.input.a;
+    p.lastB = p.input.b;
+
+    if (p.state === 'fight') {
+      p.fightPress = p.fightPress || aPressed;
+      return;
+    }
+
+    if (p.state === 'slide') {
+      const step = (PLAYER.speed * TRAP.banana.slideSpeed * dt) / 1000;
+      const r = move(this.maze, p, p.slide.x * step, p.slide.y * step, PLAYER.radius, this.phase);
+      p.x = r.x;
+      p.y = r.y;
+      if (g >= p.stateUntil || r.blocked) {
+        p.state = 'stun';
+        p.stateUntil = g + TRAP.banana.stunMs;
+      }
+      return;
+    }
+
+    if (p.state !== 'free' && g >= p.stateUntil) {
+      if (p.state === 'pit') {
+        for (const [id, t] of this.traps) if (t.occupant === p.id) this.traps.delete(id);
+      }
+      p.state = 'free';
+      this.event({ kind: 'free', id: p.id });
+    }
+    if (p.state !== 'free') return;
+
+    if (bPressed && g >= p.jumpReadyAt) {
+      p.jumpUntil = g + JUMP.ms;
+      p.jumpReadyAt = g + JUMP.cooldownMs;
+      this.event({ kind: 'jump', id: p.id });
+    }
+
+    let speed = PLAYER.speed;
+    if (g < p.speedUntil) speed *= PICKUP.speedFactor;
+    if (g < p.slowUntil) speed *= TRAP.magnet.slowFactor;
+    const { mx, my } = p.input;
+    if (mx || my) {
+      const step = (speed * dt) / 1000;
+      const r = move(this.maze, p, mx * step, my * step, PLAYER.radius, this.phase);
+      p.x = r.x;
+      p.y = r.y;
+      p.dir = Math.atan2(my, mx);
+    }
+
+    if (aPressed) this.useItem(p);
+    this.pickUp(p);
+    this.triggerTraps(p);
+
+    if (this.phase === PHASE.ESCAPE && tileAt(this.maze, Math.floor(p.x), Math.floor(p.y)) === TILE.EXIT) {
+      this.finish(p, 'exit');
+    }
+  }
+
+  useItem(p) {
+    const held = p.inv[p.sel];
+    if (!held) {
+      this.say(p, 'wave');
+      return;
+    }
+    const def = ITEMS[held.type];
+    if (def.kind !== 'trap') {
+      this.event({ kind: 'hint', id: p.id, item: held.type, private: p.id });
+      return;
+    }
+    const tx = Math.floor(p.x);
+    const ty = Math.floor(p.y);
+    if (tileAt(this.maze, tx, ty) !== TILE.FLOOR) return;
+    const x = center(tx);
+    const y = center(ty);
+    if (this.trapAt(x, y)) {
+      this.event({ kind: 'occupied', private: p.id });
+      return;
+    }
+    const group = `g${this.nextId++}`;
+    const add = (type, at) => {
+      const id = `t${this.nextId++}`;
+      this.traps.set(id, { id, type, x: at.x, y: at.y, owner: p.id, group, occupant: null });
+    };
+    if (held.type === 'leaves') {
+      add('mask', { x, y });
+      for (const at of this.maskSpots(tx, ty, MASKS_PER_BLUFF - 1)) add('mask', at);
+    } else {
+      // The real trap is any of the patches, so watching where a bear stood gives nothing away.
+      const spots = [{ x, y }, ...this.maskSpots(tx, ty, MASKS_PER_TRAP)];
+      const real = Math.floor(this.rand() * spots.length);
+      spots.forEach((at, i) => add(i === real ? (held.type === 'shovel' ? 'pit' : held.type) : 'mask', at));
+    }
+    this.consume(p, p.sel);
+    this.event({ kind: 'placed', id: p.id, item: held.type, x, y });
+  }
+
+  trapAt(x, y) {
+    return [...this.traps.values()].some((t) => t.x === x && t.y === y);
+  }
+
+  // Free floor tiles a short walk away, so the real trap could be any of the patches.
+  maskSpots(tx, ty, count) {
+    const seen = new Set([`${tx},${ty}`]);
+    const found = [];
+    let ring = [{ x: tx, y: ty }];
+    for (let depth = 1; depth <= MASK_REACH && found.length < count; depth++) {
+      const next = [];
+      for (const c of ring) {
+        for (const [dx, dy] of [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ]) {
+          const n = { x: c.x + dx, y: c.y + dy };
+          const key = `${n.x},${n.y}`;
+          if (seen.has(key) || tileAt(this.maze, n.x, n.y) !== TILE.FLOOR) continue;
+          seen.add(key);
+          next.push(n);
+        }
+      }
+      const free = next.filter((n) => !this.trapAt(center(n.x), center(n.y)));
+      for (let i = free.length - 1; i > 0; i--) {
+        const j = Math.floor(this.rand() * (i + 1));
+        [free[i], free[j]] = [free[j], free[i]];
+      }
+      for (const n of free.slice(0, count - found.length)) found.push({ x: center(n.x), y: center(n.y) });
+      ring = next;
+    }
+    return found;
+  }
+
+  dropGroup(group) {
+    for (const [id, t] of this.traps) if (t.group === group && t.type === 'mask') this.traps.delete(id);
+  }
+
+  consume(p, index) {
+    p.inv.splice(index, 1);
+    if (p.sel >= p.inv.length) p.sel = Math.max(0, p.inv.length - 1);
+  }
+
+  pickUp(p) {
+    for (const [id, it] of this.items) {
+      if (dist(p, it) > PICKUP.radius) continue;
+      const def = ITEMS[it.type];
+      if (def.kind === 'instant') {
+        if (it.type === 'berries') p.hp = Math.min(PLAYER.maxHp, p.hp + PICKUP.healAmount);
+        if (it.type === 'carrot') p.speedUntil = this.g + PICKUP.speedMs;
+      } else if (p.inv.length < PLAYER.inventory) {
+        p.inv.push({ type: it.type, uses: def.uses ?? 1 });
+      } else {
+        continue;
+      }
+      this.items.delete(id);
+      this.event({ kind: 'pickup', id: p.id, item: it.type });
+    }
+  }
+
+  triggerTraps(p) {
+    // A bear in the air clears whatever is under it.
+    if (this.g < p.jumpUntil) return;
+    for (const [id, t] of this.traps) {
+      if (t.owner === p.id || t.occupant || dist(p, t) > TRAP.triggerRadius) continue;
+      if (t.type === 'mask') {
+        this.traps.delete(id);
+        this.say(p, 'decoy');
+        continue;
+      }
+      const g = this.g;
+      this.dropGroup(t.group);
+      p.x = t.x;
+      p.y = t.y;
+      if (t.type === 'pit') {
+        const ladder = p.inv.findIndex((i) => i.type === 'ladder');
+        if (ladder >= 0) this.consume(p, ladder);
+        p.state = 'pit';
+        p.stateUntil = g + (ladder >= 0 ? TRAP.pit.ladderMs : TRAP.pit.holdMs);
+        t.occupant = p.id;
+      } else {
+        this.traps.delete(id);
+        if (t.type === 'banana') {
+          const dir = p.input.mx || p.input.my ? Math.atan2(p.input.my, p.input.mx) : p.dir;
+          p.state = 'slide';
+          p.slide = { x: Math.cos(dir), y: Math.sin(dir) };
+          p.stateUntil = g + TRAP.banana.slideMs;
+        } else if (t.type === 'magnet') {
+          p.slowUntil = g + TRAP.magnet.slowMs;
+        } else if (t.type === 'vacuum') {
+          this.vacuum(p, this.players.get(t.owner));
+          return;
+        } else {
+          // honey, net and swatter all hold the bear in place, each with its own animation.
+          p.state = t.type;
+          p.stateUntil = g + TRAP[t.type].holdMs;
+        }
+      }
+      p.hp -= TRAP[t.type].damage;
+      this.capture(t.type, p, this.players.get(t.owner));
+      if (p.hp <= 0) this.knockOut(p, this.players.get(t.owner));
+      return;
+    }
+  }
+
+  vacuum(p, owner) {
+    const helmet = p.inv.findIndex((i) => i.type === 'helmet');
+    if (helmet < 0) {
+      p.alive = false;
+      p.hp = 0;
+      p.state = 'ko';
+      this.capture('vacuum', p, owner);
+      return;
+    }
+    this.consume(p, helmet);
+    const s = this.maze.spawns[p.slot];
+    p.x = center(s.x);
+    p.y = center(s.y);
+    this.capture('saved', p, owner);
+  }
+
+  // --- Fights ------------------------------------------------------------------------
+
+  detectFights() {
+    if (this.phase !== PHASE.HUNT && this.phase !== PHASE.ESCAPE) return;
+    const free = this.alivePlayers().filter((p) => p.state === 'free' && this.g >= p.immuneUntil && this.g >= p.jumpUntil);
+    for (let i = 0; i < free.length; i++) {
+      for (let j = i + 1; j < free.length; j++) {
+        const a = free[i];
+        const b = free[j];
+        if (a.state !== 'free' || b.state !== 'free') continue;
+        if (dist(a, b) > FIGHT.startDistance) continue;
+        const id = `f${this.nextId++}`;
+        const fighter = () => ({
+          nextAttackAt: 0,
+          pendingAt: null,
+          stunUntil: 0,
+          blockSince: null,
+          brokenUntil: 0,
+          dealt: 0,
+          blocking: false,
+        });
+        this.fights.set(id, { id, a: a.id, b: b.id, endsAt: this.g + FIGHT.durationMs, f: { [a.id]: fighter(), [b.id]: fighter() } });
+        for (const p of [a, b]) {
+          p.state = 'fight';
+          p.fight = id;
+          p.fightPress = false;
+        }
+        this.event({ kind: 'fight', a: a.id, b: b.id });
+      }
+    }
+  }
+
+  stepFight(fight) {
+    const g = this.g;
+    const a = this.players.get(fight.a);
+    const b = this.players.get(fight.b);
+    for (const me of [a, b]) {
+      const f = fight.f[me.id];
+      const canAct = g >= f.stunUntil;
+      f.blocking = me.input.bh && canAct && g >= f.brokenUntil && f.pendingAt === null;
+      if (f.blocking) {
+        f.blockSince ??= g;
+        if (g - f.blockSince > FIGHT.maxBlockMs) {
+          f.blocking = false;
+          f.blockSince = null;
+          f.brokenUntil = g + FIGHT.guardBreakMs;
+          this.event({ kind: 'guardbreak', id: me.id });
+        }
+      } else {
+        f.blockSince = null;
+      }
+      if (me.fightPress && canAct && !f.blocking && g >= f.nextAttackAt && f.pendingAt === null) {
+        f.pendingAt = g + FIGHT.windupMs;
+        f.nextAttackAt = g + FIGHT.attackCooldownMs;
+        this.event({ kind: 'windup', id: me.id });
+      }
+      me.fightPress = false;
+    }
+    for (const [me, foe] of [
+      [a, b],
+      [b, a],
+    ]) {
+      const f = fight.f[me.id];
+      if (f.pendingAt === null || g < f.pendingAt) continue;
+      f.pendingAt = null;
+      if (fight.f[foe.id].blocking) {
+        f.stunUntil = g + FIGHT.blockedStunMs;
+        this.event({ kind: 'blocked', by: foe.id, to: me.id });
+        continue;
+      }
+      let dmg = FIGHT.damage;
+      const club = me.inv.findIndex((i) => i.type === 'club');
+      if (club >= 0) {
+        dmg += FIGHT.clubBonus;
+        if (--me.inv[club].uses <= 0) this.consume(me, club);
+      }
+      const crit = this.rand() < FIGHT.critChance;
+      if (crit) dmg *= 2;
+      const helmet = foe.inv.findIndex((i) => i.type === 'helmet');
+      if (helmet >= 0) {
+        dmg = Math.ceil(dmg / 2);
+        if (--foe.inv[helmet].uses <= 0) this.consume(foe, helmet);
+      }
+      foe.hp -= dmg;
+      f.dealt += dmg;
+      this.event({ kind: 'hit', by: me.id, to: foe.id, dmg, crit, club: club >= 0 });
+      if (foe.hp <= 0) {
+        this.endFight(fight, foe);
+        this.knockOut(foe, me);
+        return;
+      }
+    }
+    if (g >= fight.endsAt) {
+      const da = fight.f[a.id].dealt;
+      const db = fight.f[b.id].dealt;
+      this.endFight(fight, da === db ? null : da < db ? a : b);
+    }
+  }
+
+  endFight(fight, loser) {
+    this.fights.delete(fight.id);
+    const a = this.players.get(fight.a);
+    const b = this.players.get(fight.b);
+    const ang = Math.atan2(b.y - a.y, b.x - a.x) || 0;
+    const push = 0.6;
+    for (const [p, s] of [
+      [a, -1],
+      [b, 1],
+    ]) {
+      p.fight = null;
+      p.immuneUntil = this.g + FIGHT.immunityMs;
+      if (!p.alive) continue;
+      const r = move(this.maze, p, Math.cos(ang) * push * s, Math.sin(ang) * push * s, PLAYER.radius, this.phase);
+      p.x = r.x;
+      p.y = r.y;
+      p.state = p === loser ? 'stun' : 'free';
+      p.stateUntil = p === loser ? this.g + FIGHT.loserStunMs : 0;
+    }
+    this.event({ kind: 'fightEnd', a: a.id, b: b.id, loser: loser?.id ?? null });
+  }
+
+  endFightOf(p) {
+    if (p.fight && this.fights.has(p.fight)) this.endFight(this.fights.get(p.fight), p);
+  }
+
+  // --- Outcomes ----------------------------------------------------------------------
+
+  knockOut(p, by) {
+    p.hp = 0;
+    p.alive = false;
+    p.state = 'ko';
+    for (const [id, t] of this.traps) if (t.occupant === p.id) this.traps.delete(id);
+    this.capture('ko', p, by, KO_CUTSCENE_MS);
+  }
+
+  capture(kind, victim, owner, ms = CUTSCENE_MS) {
+    const line = pick(LINES[kind], this.rand);
+    const scene = {
+      kind,
+      victim: victim.id,
+      owner: owner?.id ?? null,
+      line,
+      caption: caption(kind, victim.name, owner && owner !== victim ? owner.name : null),
+      ms,
+    };
+    this.event({ kind: 'say', id: victim.id, text: line });
+    this.queueScene(scene);
+  }
+
+  queueScene(scene) {
+    this.cutsceneQueue.push({ victim: null, owner: null, line: null, ...scene });
+    if (!this.cutscene) this.startNextCutscene(this.now());
+  }
+
+  startNextCutscene(real) {
+    const next = this.cutsceneQueue.shift();
+    if (!next) return;
+    this.cutscene = { ...next, untilReal: real + next.ms };
+    this.event({ ...next, scene: next.kind, kind: 'cutscene' });
+  }
+
+  checkWin() {
+    if (!this.inGame()) return;
+    const alive = this.alivePlayers();
+    if (alive.length <= 1) this.finish(alive[0] ?? null, 'last');
+  }
+
+  finish(winner, reason) {
+    if (this.phase === PHASE.OVER) return;
+    this.phase = PHASE.OVER;
+    this.winner = winner?.id ?? null;
+    this.fights.clear();
+    this.event({ kind: 'over', winner: this.winner, reason, name: winner?.name ?? null });
+  }
+
+  alivePlayers() {
+    return [...this.players.values()].filter((p) => p.alive);
+  }
+
+  say(p, kind) {
+    this.event({ kind: 'say', id: p.id, text: pick(LINES[kind], this.rand) });
+  }
+
+  event(e) {
+    this.events.push(e);
+  }
+
+  // --- Snapshots ---------------------------------------------------------------------
+
+  viewFor(me) {
+    const spectator = !me.alive || this.phase === PHASE.OVER;
+    const traps = [];
+    for (const t of this.traps.values()) {
+      const base = { id: t.id, x: t.x, y: t.y, occupied: Boolean(t.occupant) };
+      if (t.owner === me.id || spectator) traps.push({ ...base, type: t.type, mine: t.owner === me.id });
+      else traps.push({ ...base, type: t.occupant ? 'pit' : 'mask' });
+    }
+    return traps;
+  }
+
+  flush() {
+    const events = this.events;
+    this.events = [];
+    if (!this.maze || this.phase === PHASE.LOBBY || this.phase === PHASE.COUNTDOWN) {
+      if (events.length) for (const p of this.players.values()) this.sendTo(p.id, { t: 'ev', list: events });
+      return;
+    }
+    const g = this.g;
+    const players = [...this.players.values()].map((p) => ({
+      id: p.id,
+      x: round(p.x),
+      y: round(p.y),
+      dir: round(p.dir),
+      hp: Math.max(0, p.hp),
+      alive: p.alive,
+      state: p.state,
+      left: Math.max(0, p.stateUntil - g),
+      slow: g < p.slowUntil,
+      fast: g < p.speedUntil,
+      air: Math.max(0, p.jumpUntil - g),
+      conn: p.connected,
+      zone: zoneOf(this.maze, p.x, p.y),
+    }));
+    const items = [...this.items.values()].map((i) => [i.id, i.type, i.x, i.y]);
+    const fights = [...this.fights.values()].map((f) => ({
+      id: f.id,
+      a: f.a,
+      b: f.b,
+      left: Math.max(0, f.endsAt - g),
+      s: Object.fromEntries(
+        Object.entries(f.f).map(([id, x]) => [
+          id,
+          { wind: x.pendingAt !== null, stun: g < x.stunUntil, block: x.blocking, broken: g < x.brokenUntil },
+        ]),
+      ),
+    }));
+    const base = {
+      t: 'state',
+      phase: this.phase,
+      left: Math.max(0, this.phaseEndsAt - g),
+      frozen: Boolean(this.cutscene),
+      players,
+      items,
+      fights,
+      winner: this.winner,
+    };
+    for (const p of this.players.values()) {
+      this.sendTo(p.id, {
+        ...base,
+        traps: this.viewFor(p),
+        inv: p.inv,
+        sel: p.sel,
+        ev: events.filter((e) => !e.private || e.private === p.id),
+      });
+    }
+  }
+}
+
+function cleanName(name, fallback) {
+  const s =
+    typeof name === 'string'
+      ? [...name]
+          .filter((ch) => ch >= ' ' && ch !== '<' && ch !== '>')
+          .join('')
+          .trim()
+          .slice(0, 14)
+      : '';
+  return s || fallback;
+}
+
+function pick(list, rand) {
+  return list[Math.floor(rand() * list.length)];
+}
+
+function round(n) {
+  return Math.round(n * 100) / 100;
+}

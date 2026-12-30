@@ -1,0 +1,369 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Room } from '../server/room.js';
+import { Rooms } from '../server/rooms.js';
+import {
+  PHASE,
+  PHASE_MS,
+  TRAP,
+  CUTSCENE_MS,
+  JUMP,
+  GATES_CUTSCENE_MS,
+  DOOR_CUTSCENE_MS,
+  FIGHT,
+  PLAYER,
+  DISCONNECT_GRACE_MS,
+} from '../shared/constants.js';
+import { sanitizeLook, randomLook, defaultLook } from '../shared/looks.js';
+import { caption } from '../server/lines.js';
+
+function setup(count = 2) {
+  let clock = 0;
+  const sent = [];
+  const room = new Room({ code: 'TEST', send: (id, msg) => sent.push({ id, msg }), now: () => clock, rand: () => 0.5 });
+  const ids = [];
+  for (let i = 0; i < count; i++) {
+    const { player } = room.join(`token-${i}-xxxx`, `Bear${i}`);
+    ids.push(player.id);
+  }
+  const advance = (ms) => {
+    for (let t = 0; t < ms; t += 50) {
+      clock += 50;
+      room.tick();
+    }
+  };
+  const start = () => {
+    for (const id of ids) room.handle(id, { t: 'ready', ready: true });
+    advance(PHASE_MS.countdown + 100);
+  };
+  const toHunt = () => {
+    start();
+    room.g = room.phaseEndsAt;
+    advance(GATES_CUTSCENE_MS + 100);
+  };
+  return { room, ids, sent, advance, start, toHunt, p: (i) => room.players.get(ids[i]), skipCutscenes: () => advance(CUTSCENE_MS * 3) };
+}
+
+test('the game needs two ready bears and starts after a countdown', () => {
+  const { room, ids, advance } = setup(1);
+  room.handle(ids[0], { t: 'ready', ready: true });
+  assert.equal(room.phase, PHASE.LOBBY);
+  const { player } = room.join('token-late-xxxx', 'Late');
+  room.handle(player.id, { t: 'ready', ready: true });
+  assert.equal(room.phase, PHASE.COUNTDOWN);
+  room.handle(player.id, { t: 'ready', ready: false });
+  assert.equal(room.phase, PHASE.LOBBY);
+  room.handle(player.id, { t: 'ready', ready: true });
+  advance(PHASE_MS.countdown + 100);
+  assert.equal(room.phase, PHASE.GATHER);
+  assert.ok(room.items.size > 0);
+  assert.equal(room.join('token-new-xxxxx', 'Nope').error, 'Игра уже идёт');
+});
+
+test('two bears start in opposite zones with identical loadouts mirrored', () => {
+  const { room, start, p } = setup(2);
+  start();
+  assert.deepEqual([p(0).slot, p(1).slot], [0, 3]);
+  const byZone = [0, 1, 2, 3].map((z) =>
+    [...room.items.values()]
+      .filter((i) => (i.x > room.maze.q - 1 ? 1 : 0) + (i.y > room.maze.q - 1 ? 2 : 0) === z)
+      .map((i) => i.type)
+      .sort()
+      .join(),
+  );
+  assert.ok(byZone.every((z) => z === byZone[0]));
+});
+
+test('looks are cosmetic and sanitised', () => {
+  const { room, ids, p } = setup(2);
+  room.handle(ids[0], { t: 'look', look: { fur: 'mint', hat: 'rocket', eyes: 'star' } });
+  assert.equal(p(0).look.fur, 'mint');
+  assert.equal(p(0).look.hat, 'none');
+  assert.equal(p(0).look.eyes, 'star');
+  assert.deepEqual(sanitizeLook(null), defaultLook());
+  const r = randomLook(() => 0);
+  assert.equal(r.fur, 'cocoa');
+  room.handle(ids[0], { t: 'name', name: '<b>Супер мишка длинное имя</b>' });
+  assert.equal(p(0).name.length <= 14, true);
+});
+
+test('pickups fill the bag, and traps can already be set while gathering', () => {
+  const { room, ids, start, advance, p } = setup(2);
+  start();
+  const bear = p(0);
+  const item = [...room.items.values()].find((i) => i.type === 'shovel' && Math.floor(i.x) < room.maze.q && Math.floor(i.y) < room.maze.q);
+  bear.x = item.x;
+  bear.y = item.y;
+  advance(50);
+  assert.equal(bear.inv[0].type, 'shovel');
+  room.handle(ids[0], { t: 'input', mx: 0, my: 0, a: 1, b: 0 });
+  advance(50);
+  assert.equal([...room.traps.values()].filter((t) => t.type === 'pit').length, 1);
+  assert.equal(bear.inv.length, 0);
+});
+
+test('a pit hides among identical patches and freezes the world when someone falls in', () => {
+  const { room, ids, toHunt, advance, p, sent } = setup(2);
+  toHunt();
+  assert.equal(room.phase, PHASE.HUNT);
+  const owner = p(0);
+  const victim = p(1);
+  owner.inv = [{ type: 'shovel', uses: 1 }];
+  owner.sel = 0;
+  room.handle(ids[0], { t: 'input', mx: 0, my: 0, a: 1, b: 0 });
+  advance(50);
+  const placed = [...room.traps.values()];
+  assert.equal(placed.length, 3);
+  assert.equal(placed.filter((t) => t.type === 'pit').length, 1);
+  assert.equal(new Set(placed.map((t) => `${t.x},${t.y}`)).size, 3);
+
+  const seen = room.viewFor(victim);
+  assert.deepEqual(
+    seen.map((t) => t.type),
+    ['mask', 'mask', 'mask'],
+  );
+  assert.equal(room.viewFor(owner).filter((t) => t.type === 'pit' && t.mine).length, 1);
+
+  const pit = placed.find((t) => t.type === 'pit');
+  const decoy = placed.find((t) => t.type === 'mask');
+  owner.x = 1.5;
+  owner.y = 3.5;
+  victim.immuneUntil = Infinity;
+  victim.x = decoy.x;
+  victim.y = decoy.y;
+  advance(50);
+  assert.equal(room.traps.has(decoy.id), false);
+  assert.equal(victim.state, 'free');
+
+  victim.x = pit.x;
+  victim.y = pit.y;
+  const hp = victim.hp;
+  advance(50);
+  assert.equal(victim.state, 'pit');
+  assert.equal(victim.hp, hp - TRAP.pit.damage);
+  assert.equal([...room.traps.values()].filter((t) => t.type === 'mask').length, 0);
+  assert.ok(room.cutscene);
+  const g = room.g;
+  advance(CUTSCENE_MS - 200);
+  assert.equal(room.g, g);
+  advance(400);
+  assert.equal(room.cutscene, null);
+  advance(TRAP.pit.holdMs + 100);
+  assert.equal(victim.state, 'free');
+  assert.equal(room.traps.size, 0);
+  const caps = sent
+    .filter((s) => s.msg.t === 'state')
+    .flatMap((s) => s.msg.ev)
+    .filter((e) => e.kind === 'cutscene' && e.scene === 'pit');
+  assert.match(caps[0].caption, /Мишка Bear1 упал в яму игрока Bear0/);
+});
+
+test('leaves place three empty patches, and a jump clears any patch', () => {
+  const { room, ids, toHunt, advance, p } = setup(2);
+  toHunt();
+  p(0).inv = [{ type: 'leaves', uses: 1 }];
+  room.handle(ids[0], { t: 'input', mx: 0, my: 0, a: 1, b: 0 });
+  advance(50);
+  assert.equal([...room.traps.values()].filter((t) => t.type === 'mask').length, 3);
+
+  const v = p(1);
+  v.immuneUntil = Infinity;
+  room.traps.set('n', { id: 'n', type: 'net', x: v.x, y: v.y, owner: p(0).id, group: 'x', occupant: null });
+  room.handle(ids[1], { t: 'input', mx: 0, my: 0, a: 0, b: 1 });
+  advance(50);
+  assert.equal(v.state, 'free');
+  assert.ok(room.traps.has('n'));
+  room.handle(ids[1], { t: 'input', mx: 0, my: 0, a: 0, b: 2 });
+  advance(JUMP.ms + 100);
+  assert.equal(v.state, 'net');
+});
+
+test('a ladder shortens the pit and is used up', () => {
+  const { room, toHunt, advance, p, skipCutscenes } = setup(2);
+  toHunt();
+  const victim = p(1);
+  victim.inv = [{ type: 'ladder', uses: 1 }];
+  room.traps.set('t1', { id: 't1', type: 'pit', x: 5.5, y: 5.5, owner: p(0).id, covered: false, occupant: null });
+  victim.x = 5.5;
+  victim.y = 5.5;
+  advance(50);
+  assert.equal(victim.state, 'pit');
+  assert.equal(victim.inv.length, 0);
+  skipCutscenes();
+  advance(TRAP.pit.ladderMs + 100);
+  assert.equal(victim.state, 'free');
+});
+
+test('banana, honey, net and decoy leaves each do their own thing', () => {
+  const { room, toHunt, advance, p, skipCutscenes } = setup(2);
+  toHunt();
+  const v = p(1);
+  const owner = p(0).id;
+  v.immuneUntil = Infinity;
+  const place = (type) => {
+    room.traps.set(type, { id: type, type, x: v.x, y: v.y, owner, covered: false, occupant: null });
+    advance(50);
+  };
+  place('magnet');
+  assert.ok(v.slowUntil > room.g);
+  skipCutscenes();
+  place('honey');
+  assert.equal(v.state, 'honey');
+  skipCutscenes();
+  advance(TRAP.honey.holdMs + 100);
+  place('swatter');
+  assert.equal(v.state, 'swatter');
+  assert.equal(v.hp, PLAYER.maxHp - TRAP.swatter.damage);
+  skipCutscenes();
+  advance(TRAP.swatter.holdMs + 100);
+  place('net');
+  assert.equal(v.state, 'net');
+  skipCutscenes();
+  advance(TRAP.net.holdMs + 100);
+  assert.equal(v.state, 'free');
+  place('mask');
+  assert.equal(room.traps.has('mask'), false);
+  assert.equal(room.cutscene, null);
+  place('banana');
+  assert.equal(v.state, 'slide');
+  skipCutscenes();
+  advance(TRAP.banana.slideMs + TRAP.banana.stunMs + 200);
+  assert.equal(v.state, 'free');
+});
+
+test('the vacuum appears with the hunt and blows a bear out unless a helmet saves it', () => {
+  const { room, toHunt, advance, p, skipCutscenes } = setup(3);
+  toHunt();
+  assert.equal([...room.items.values()].filter((i) => i.type === 'vacuum').length, 4);
+  const [owner, saved, gone] = [p(0), p(1), p(2)];
+  for (const v of [saved, gone]) v.immuneUntil = Infinity;
+  saved.inv = [{ type: 'helmet', uses: 3 }];
+  room.traps.set('v1', { id: 'v1', type: 'vacuum', x: saved.x + 2, y: saved.y, owner: owner.id, covered: false, occupant: null });
+  const spawn = { x: saved.x, y: saved.y };
+  saved.x += 2;
+  advance(50);
+  assert.equal(saved.alive, true);
+  assert.equal(saved.inv.length, 0);
+  assert.deepEqual({ x: saved.x, y: saved.y }, spawn);
+  skipCutscenes();
+  room.traps.set('v2', { id: 'v2', type: 'vacuum', x: gone.x, y: gone.y, owner: owner.id, covered: false, occupant: null });
+  advance(50);
+  assert.equal(gone.alive, false);
+});
+
+test('bears that meet fight; bonks, blocks, clubs and helmets apply', () => {
+  const { room, ids, toHunt, advance, p, sent } = setup(2);
+  toHunt();
+  const a = p(0);
+  const b = p(1);
+  b.x = a.x + 0.3;
+  b.y = a.y;
+  advance(50);
+  assert.equal(a.state, 'fight');
+  assert.equal(room.fights.size, 1);
+
+  a.inv = [{ type: 'club', uses: 1 }];
+  b.inv = [{ type: 'helmet', uses: 1 }];
+  room.handle(ids[0], { t: 'input', mx: 0, my: 0, a: 1, b: 0 });
+  advance(FIGHT.windupMs + 100);
+  assert.equal(b.hp, PLAYER.maxHp - Math.ceil((FIGHT.damage + FIGHT.clubBonus) / 2));
+  assert.equal(a.inv.length, 0);
+  assert.equal(b.inv.length, 0);
+
+  room.handle(ids[1], { t: 'input', mx: 0, my: 0, a: 0, b: 0, bh: true });
+  room.handle(ids[0], { t: 'input', mx: 0, my: 0, a: 2, b: 0 });
+  advance(FIGHT.attackCooldownMs + 100);
+  assert.equal(b.hp, PLAYER.maxHp - Math.ceil((FIGHT.damage + FIGHT.clubBonus) / 2));
+
+  advance(FIGHT.maxBlockMs + 200);
+  assert.ok(room.fights.values().next().value.f[b.id].brokenUntil > 0);
+
+  advance(FIGHT.durationMs);
+  assert.equal(room.fights.size, 0);
+  const ended = sent
+    .filter((s) => s.msg.t === 'state')
+    .flatMap((s) => s.msg.ev)
+    .find((e) => e.kind === 'fightEnd');
+  assert.equal(ended.loser, b.id);
+  assert.ok(a.immuneUntil > room.g);
+});
+
+test('a knockout ends the game when one bear is left', () => {
+  const { room, ids, toHunt, advance, p, skipCutscenes } = setup(2);
+  toHunt();
+  const a = p(0);
+  const b = p(1);
+  b.hp = 5;
+  b.x = a.x + 0.3;
+  b.y = a.y;
+  advance(50);
+  room.handle(ids[0], { t: 'input', mx: 0, my: 0, a: 1, b: 0 });
+  advance(FIGHT.windupMs + 100);
+  assert.equal(b.alive, false);
+  skipCutscenes();
+  assert.equal(room.phase, PHASE.OVER);
+  assert.equal(room.winner, a.id);
+  room.handle(ids[0], { t: 'again' });
+  assert.equal(room.phase, PHASE.LOBBY);
+  assert.equal(a.ready, false);
+});
+
+test('the escape phase opens the exit and the first bear there wins', () => {
+  const { room, toHunt, advance, p } = setup(3);
+  toHunt();
+  room.g = room.phaseEndsAt;
+  advance(50);
+  assert.equal(room.phase, PHASE.ESCAPE);
+  assert.equal(room.cutscene.kind, 'door');
+  advance(DOOR_CUTSCENE_MS + 100);
+  const runner = p(2);
+  runner.x = room.maze.exit.x + 0.5;
+  runner.y = room.maze.exit.y - 0.5;
+  room.handle(runner.id, { t: 'input', mx: 0, my: 1, a: 0, b: 0 });
+  advance(400);
+  assert.equal(room.phase, PHASE.OVER);
+  assert.equal(room.winner, runner.id);
+});
+
+test('when time runs out the bear closest to the exit wins', () => {
+  const { room, toHunt, advance, p } = setup(2);
+  toHunt();
+  room.g = room.phaseEndsAt;
+  advance(DOOR_CUTSCENE_MS + 100);
+  p(1).x = room.maze.exit.x - 1.5;
+  p(1).y = room.maze.exit.y + 0.5;
+  room.g = room.phaseEndsAt;
+  advance(50);
+  assert.equal(room.winner, p(1).id);
+});
+
+test('a bear that disconnects mid-game can return, or is eliminated after the grace period', () => {
+  const { room, ids, toHunt, advance, p } = setup(3);
+  toHunt();
+  room.leave(ids[2]);
+  assert.equal(p(2).connected, false);
+  room.join('token-2-xxxx', null);
+  assert.equal(p(2).connected, true);
+  room.leave(ids[2]);
+  advance(DISCONNECT_GRACE_MS + 200);
+  assert.equal(p(2).alive, false);
+  room.leave(ids[0]);
+  room.leave(ids[1]);
+  assert.equal(room.isEmpty(), true);
+});
+
+test('the registry hands out codes and drops rooms left empty', () => {
+  let clock = 0;
+  const rooms = new Rooms({ send: () => {}, now: () => clock });
+  const room = rooms.create();
+  assert.equal(rooms.get(room.code.toLowerCase()), room);
+  assert.equal(rooms.get(42), undefined);
+  clock = 61_000;
+  rooms.tick();
+  assert.equal(rooms.get(room.code), undefined);
+});
+
+test('captions keep names in the nominative', () => {
+  assert.equal(caption('pit', 'Маша', 'Петя'), 'Мишка Маша упал в яму игрока Петя!');
+  assert.equal(caption('ko', 'Маша', null), 'Мишка Маша уснул!');
+});

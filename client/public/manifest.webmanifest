@@ -1,0 +1,10 @@
+{
+  "name": "Мишки-ловушки",
+  "short_name": "Мишки",
+  "start_url": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#2a1d4e",
+  "theme_color": "#2a1d4e",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

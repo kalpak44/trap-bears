@@ -1,0 +1,724 @@
+import * as THREE from 'three';
+import { TILE, PHASE, JUMP } from '../../shared/constants.js';
+import { tileAt } from '../../shared/maze.js';
+import { ZONE_COLORS } from '../../shared/looks.js';
+import { buildBear, animateBear } from './bear.js';
+import { buildItem, buildTrap, stars, bees, dustCloud, netCage, swatter, vacuum } from './props.js';
+
+const BEAR_SCALE = 0.42;
+const WALL_H = 0.9;
+const FOLLOW = new THREE.Vector3(0, 7.4, 2.6);
+const CLOSE = new THREE.Vector3(0, 3.6, 2.7);
+const ease = (t) => 1 - (1 - Math.min(1, Math.max(0, t))) ** 3;
+
+export class World {
+  constructor(renderer) {
+    this.renderer = renderer;
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color('#0d0818');
+    this.camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100);
+    this.camTarget = new THREE.Vector3();
+    this.scene.add(new THREE.HemisphereLight('#c9d4ff', '#4a3420', 1.1));
+    const sun = new THREE.DirectionalLight('#fff1d6', 0.9);
+    sun.position.set(4, 10, 6);
+    this.scene.add(sun);
+    this.torch = new THREE.PointLight('#ffb35c', 9, 6, 1.4);
+    this.scene.add(this.torch);
+    this.players = new Map();
+    this.items = new Map();
+    this.traps = new Map();
+    this.tags = document.getElementById('tags');
+    this.cutscene = null;
+    this.fx = [];
+  }
+
+  // --- Maze --------------------------------------------------------------------------
+
+  build(maze, roster, me) {
+    this.clear();
+    this.maze = maze;
+    this.me = me;
+    this.roster = new Map(roster.map((r) => [r.id, r]));
+    const root = new THREE.Group();
+    this.root = root;
+    this.scene.add(root);
+
+    root.add(this.floor(maze));
+
+    const walls = [];
+    for (let y = 0; y < maze.size; y++) for (let x = 0; x < maze.size; x++) if (tileAt(maze, x, y) === TILE.WALL) walls.push([x, y]);
+    const sides = new THREE.MeshLambertMaterial({ color: '#5a3a22' });
+    const top = new THREE.MeshLambertMaterial({ color: '#9a7048' });
+    const wallMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, WALL_H, 1), [sides, sides, top, sides, sides, sides], walls.length);
+    const m = new THREE.Matrix4();
+    const c = new THREE.Color();
+    walls.forEach(([x, y], i) => {
+      m.makeTranslation(x + 0.5, WALL_H / 2, y + 0.5);
+      wallMesh.setMatrixAt(i, m);
+      const mid = maze.q - 1;
+      const zone = x === mid || y === mid ? -1 : (x > mid ? 1 : 0) + (y > mid ? 2 : 0);
+      c.set(zone < 0 ? '#ffffff' : ZONE_COLORS[zone]).lerp(new THREE.Color('#ffffff'), 0.8);
+      wallMesh.setColorAt(i, c);
+    });
+    root.add(wallMesh);
+
+    this.gates = maze.gates.map((p) => this.fence(p, '#a8743a', '#6b4423'));
+    this.centerGates = maze.centerGates.map((p) => this.fence(p, '#ff4d5e', '#ffffff'));
+    this.exit = this.exitHatch(maze.exit);
+
+    for (const r of roster) this.addPlayer(r);
+  }
+
+  floor(maze) {
+    const px = 32;
+    const c = document.createElement('canvas');
+    c.width = c.height = maze.size * px;
+    const g = c.getContext('2d');
+    const mid = maze.q - 1;
+    for (let y = 0; y < maze.size; y++) {
+      for (let x = 0; x < maze.size; x++) {
+        const zone = x === mid || y === mid ? -1 : (x > mid ? 1 : 0) + (y > mid ? 2 : 0);
+        const base = new THREE.Color(zone < 0 ? '#8a7f74' : ZONE_COLORS[zone]).lerp(new THREE.Color('#c9b18c'), 0.7);
+        if ((x + y) % 2) base.offsetHSL(0, 0, 0.03);
+        g.fillStyle = `#${base.getHexString()}`;
+        g.fillRect(x * px, y * px, px, px);
+        g.strokeStyle = 'rgba(0,0,0,0.22)';
+        g.lineWidth = 2;
+        g.strokeRect(x * px + 1, y * px + 1, px - 2, px - 2);
+      }
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    const plane = new THREE.Mesh(new THREE.PlaneGeometry(maze.size, maze.size), new THREE.MeshLambertMaterial({ map: tex }));
+    plane.rotation.x = -Math.PI / 2;
+    plane.position.set(maze.size / 2, 0, maze.size / 2);
+    return plane;
+  }
+
+  fence(p, a, b) {
+    const g = new THREE.Group();
+    g.position.set(p.x + 0.5, 0, p.y + 0.5);
+    for (let i = -1; i <= 1; i++) {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.14, WALL_H, 0.14), new THREE.MeshLambertMaterial({ color: i ? a : b }));
+      bar.position.set(i * 0.3, WALL_H / 2, i * 0.3);
+      g.add(bar);
+    }
+    const cross = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.12, 0.9), new THREE.MeshLambertMaterial({ color: a }));
+    cross.position.y = WALL_H * 0.7;
+    g.add(cross);
+    this.root.add(g);
+    return { group: g, open: 0 };
+  }
+
+  exitHatch(p) {
+    const g = new THREE.Group();
+    g.position.set(p.x + 0.5, 0, p.y + 0.5);
+    const frame = new THREE.Mesh(
+      new THREE.BoxGeometry(1, 0.14, 1),
+      new THREE.MeshLambertMaterial({ color: '#ffcc22', emissive: '#553300' }),
+    );
+    frame.position.y = 0.07;
+    g.add(frame);
+    const glow = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.02, 0.84), new THREE.MeshBasicMaterial({ color: '#fff6b0' }));
+    glow.position.y = 0.13;
+    g.add(glow);
+    const leaves = [-1, 1].map((s) => {
+      const hinge = new THREE.Group();
+      hinge.position.set(s * 0.42, 0.16, 0);
+      const door = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.06, 0.84), new THREE.MeshLambertMaterial({ color: '#8a4b20' }));
+      door.position.x = -s * 0.21;
+      hinge.add(door);
+      const star = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.08, 0.12), new THREE.MeshLambertMaterial({ color: '#ffd23f' }));
+      star.position.set(-s * 0.34, 0.03, 0);
+      hinge.add(star);
+      g.add(hinge);
+      return { hinge, s };
+    });
+    const beam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.3, 0.45, 6, 16, 1, true),
+      new THREE.MeshBasicMaterial({ color: '#fff3a0', transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false }),
+    );
+    beam.position.y = 3;
+    g.add(beam);
+    const light = new THREE.PointLight('#ffe680', 0, 7, 1.2);
+    light.position.y = 1;
+    g.add(light);
+    this.root.add(g);
+    return { group: g, leaves, beam, light, open: 0 };
+  }
+
+  setDoors(phase, dt) {
+    const gatesOpen = phase === PHASE.HUNT || phase === PHASE.ESCAPE || phase === PHASE.OVER;
+    const doorOpen = phase === PHASE.ESCAPE || phase === PHASE.OVER;
+    const scene = this.cutscene?.scene;
+    // During their own cutscene the camera watches them move, so they open on its clock.
+    if (scene !== 'gates') for (const g of this.gates) g.open = approach(g.open, gatesOpen ? 1 : 0, dt);
+    if (scene !== 'door') {
+      for (const g of this.centerGates) g.open = approach(g.open, doorOpen ? 1 : 0, dt);
+      this.exit.open = approach(this.exit.open, doorOpen ? 1 : 0, dt);
+    }
+    for (const g of [...this.gates, ...this.centerGates]) g.group.position.y = -WALL_H * 1.05 * ease(g.open);
+    const e = this.exit;
+    for (const { hinge, s } of e.leaves) hinge.rotation.z = s * -1.9 * ease(e.open);
+    e.beam.material.opacity = 0.45 * ease(e.open);
+    e.beam.scale.y = Math.max(0.01, ease(e.open));
+    e.light.intensity = 8 * ease(e.open);
+  }
+
+  // --- Entities ----------------------------------------------------------------------
+
+  addPlayer(r) {
+    const bear = buildBear(r.look);
+    bear.scale.setScalar(BEAR_SCALE);
+    const g = new THREE.Group();
+    g.add(bear);
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.26, 0.34, 20),
+      new THREE.MeshBasicMaterial({ color: ZONE_COLORS[r.slot] ?? '#fff', transparent: true, opacity: 0.8 }),
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.02;
+    g.add(ring);
+    const s = stars();
+    s.visible = false;
+    s.position.y = 0.95;
+    g.add(s);
+    const b = bees();
+    b.visible = false;
+    b.position.y = 0.5;
+    g.add(b);
+    const net = netCage(0.42);
+    net.visible = false;
+    net.position.y = 0.35;
+    g.add(net);
+    const dust = dustCloud();
+    dust.visible = false;
+    g.add(dust);
+    this.root.add(g);
+
+    const tag = document.createElement('div');
+    tag.className = 'tag';
+    tag.textContent = r.name;
+    tag.style.background = ZONE_COLORS[r.slot] ?? '#555';
+    this.tags.appendChild(tag);
+
+    this.players.set(r.id, {
+      r,
+      g,
+      bear,
+      ring,
+      stars: s,
+      bees: b,
+      net,
+      dust,
+      tag,
+      bubble: null,
+      cur: null,
+      target: null,
+      dir: 0,
+      speed: 0,
+      s: null,
+      gone: false,
+    });
+  }
+
+  applyState(state, myId) {
+    for (const s of state.players) {
+      const p = this.players.get(s.id);
+      if (!p) continue;
+      p.s = s;
+      // Kept on the local clock so the arc is smooth between 20 Hz snapshots.
+      if (s.air > 0 && !(p.airEnd > performance.now())) p.airEnd = performance.now() + s.air;
+      p.target = { x: s.x, y: s.y };
+      if (!p.cur) p.cur = { x: s.x, y: s.y };
+      if (s.id !== myId || s.state !== 'free') p.dir = s.dir;
+    }
+    const seen = new Set();
+    for (const [id, type, x, y] of state.items) {
+      seen.add(id);
+      if (this.items.has(id)) continue;
+      const g = buildItem(type);
+      g.position.set(x, 0, y);
+      this.root.add(g);
+      this.items.set(id, g);
+    }
+    for (const [id, g] of this.items) if (!seen.has(id)) (this.root.remove(g), this.items.delete(id));
+
+    const tseen = new Set();
+    for (const t of state.traps) {
+      const key = `${t.id}|${t.type}|${t.mine}`;
+      tseen.add(key);
+      if (this.traps.has(key)) continue;
+      const me = this.roster.get(myId);
+      const g = buildTrap(t, ZONE_COLORS[me?.slot] ?? '#fff');
+      g.position.set(t.x, 0, t.y);
+      if (t.mine && t.type !== 'pit')
+        g.traverse((o) => o.material && ((o.material = o.material.clone()), (o.material.transparent = true), (o.material.opacity = 0.6)));
+      this.root.add(g);
+      this.traps.set(key, g);
+      if (this.ready) this.burst(t.x, t.y, 'puff');
+    }
+    this.ready = true;
+    for (const [key, g] of this.traps) if (!tseen.has(key)) (this.root.remove(g), this.traps.delete(key));
+
+    // Fights are a dust cloud for everyone who is not in them.
+    for (const p of this.players.values()) p.inFight = null;
+    for (const f of state.fights) {
+      const a = this.players.get(f.a);
+      const b = this.players.get(f.b);
+      if (a && b) a.inFight = b.inFight = f;
+    }
+  }
+
+  predictMe(id, pos) {
+    const p = this.players.get(id);
+    if (p) p.predicted = pos;
+  }
+
+  say(id, text) {
+    const p = this.players.get(id);
+    if (!p) return;
+    p.bubble?.remove();
+    const el = document.createElement('div');
+    el.className = 'bubble';
+    el.textContent = text;
+    this.tags.appendChild(el);
+    p.bubble = el;
+    p.bubbleUntil = performance.now() + 2200;
+  }
+
+  // --- Placement fun ----------------------------------------------------------------
+
+  // The bear acts out the placement and the item flies to its tile in a burst of bits.
+  placed(id, item, x, y) {
+    const p = this.players.get(id);
+    const mode = PLACE_MODE[item] ?? 'toss';
+    if (p) p.action = { mode, until: performance.now() + 800 };
+    const from = p?.cur ?? { x, y };
+    const flyer = buildItem(item === 'shovel' ? 'shovel' : item).userData.model;
+    flyer.position.set(from.x, 0.6, from.y);
+    this.root.add(flyer);
+    this.fx.push({
+      kind: 'fly',
+      mesh: flyer,
+      from: { ...from },
+      to: { x, y },
+      t: 0,
+      dur: 0.5,
+      spin: item === 'banana' ? 18 : 6,
+      then: () => this.burst(x, y, BURST[item] ?? 'puff'),
+    });
+  }
+
+  burst(x, y, kind) {
+    const look = BURST_LOOK[kind];
+    for (let i = 0; i < look.count; i++) {
+      const m = new THREE.Mesh(look.geo, new THREE.MeshLambertMaterial({ color: look.colors[i % look.colors.length], transparent: true }));
+      m.position.set(x, 0.15, y);
+      const a = Math.random() * Math.PI * 2;
+      const sp = look.speed * (0.5 + Math.random() * 0.8);
+      this.root.add(m);
+      this.fx.push({
+        kind: 'bit',
+        mesh: m,
+        v: new THREE.Vector3(Math.cos(a) * sp, look.up * (0.6 + Math.random() * 0.8), Math.sin(a) * sp),
+        life: look.life,
+        age: 0,
+        gravity: look.gravity,
+      });
+    }
+  }
+
+  stepFx(dt) {
+    this.fx = this.fx.filter((f) => {
+      if (f.kind === 'fly') {
+        f.t += dt / f.dur;
+        const k = Math.min(1, f.t);
+        f.mesh.position.set(
+          f.from.x + (f.to.x - f.from.x) * k,
+          0.6 + Math.sin(Math.PI * k) * 0.9 - k * 0.5,
+          f.from.y + (f.to.y - f.from.y) * k,
+        );
+        f.mesh.rotation.y += dt * f.spin;
+        f.mesh.rotation.x += dt * f.spin * 0.5;
+        if (k < 1) return true;
+        this.root.remove(f.mesh);
+        f.then();
+        return false;
+      }
+      f.age += dt;
+      f.v.y -= f.gravity * dt;
+      f.mesh.position.addScaledVector(f.v, dt);
+      if (f.mesh.position.y < 0.03) {
+        f.mesh.position.y = 0.03;
+        f.v.multiplyScalar(0.4);
+      }
+      f.mesh.rotation.x += dt * 6;
+      f.mesh.material.opacity = Math.max(0, 1 - f.age / f.life);
+      if (f.age < f.life) return true;
+      this.root.remove(f.mesh);
+      return false;
+    });
+  }
+
+  // --- Cutscenes ---------------------------------------------------------------------
+
+  startCutscene(c) {
+    this.endCutsceneProps();
+    const victim = c.victim ? this.players.get(c.victim) : null;
+    const at = victim?.cur ? { ...victim.cur } : c.scene === 'door' ? { x: this.maze.exit.x + 0.5, y: this.maze.exit.y + 0.5 } : null;
+    const props = new THREE.Group();
+    if (at) props.position.set(at.x, 0, at.y);
+    this.root.add(props);
+    if (c.scene === 'swatter') {
+      const s = swatter(3.2);
+      s.position.set(0, 0.05, -1.4);
+      const pivot = new THREE.Group();
+      pivot.position.set(0, 0, 1.2);
+      pivot.add(s);
+      s.position.set(0, 0, -1.2);
+      props.add(pivot);
+      props.userData.swing = pivot;
+    } else if (c.scene === 'vacuum' || c.scene === 'saved') {
+      const v = vacuum(2.2);
+      v.position.set(-1.1, 0, 0.2);
+      v.rotation.y = Math.PI / 2;
+      props.add(v);
+      props.userData.vacuum = v;
+    } else if (c.scene === 'net') {
+      const n = netCage(0.5);
+      props.add(n);
+      props.userData.net = n;
+    } else if (c.scene === 'door') {
+      const confetti = new THREE.Group();
+      const colors = ['#ff4d5e', '#ffd23f', '#3b8cff', '#4fd06b', '#ff8fd8'];
+      for (let i = 0; i < 60; i++) {
+        const m = new THREE.Mesh(
+          new THREE.BoxGeometry(0.07, 0.02, 0.05),
+          new THREE.MeshBasicMaterial({ color: colors[i % colors.length] }),
+        );
+        m.userData.v = new THREE.Vector3((Math.random() - 0.5) * 3, 3 + Math.random() * 3, (Math.random() - 0.5) * 3);
+        confetti.add(m);
+      }
+      confetti.visible = false;
+      props.add(confetti);
+      props.userData.confetti = confetti;
+    }
+    this.cutscene = { ...c, at, victim, props, start: performance.now(), end: performance.now() + c.ms };
+    if (c.scene === 'vacuum' && victim) victim.gone = true;
+  }
+
+  endCutsceneProps() {
+    if (this.cutscene?.props) this.root.remove(this.cutscene.props);
+  }
+
+  stepCutscene(now, dt) {
+    const c = this.cutscene;
+    if (!c) return null;
+    const t = (now - c.start) / c.ms;
+    if (t >= 1) {
+      this.endCutsceneProps();
+      if (c.victim) c.victim.override = null;
+      this.cutscene = null;
+      return null;
+    }
+    const v = c.victim;
+    const time = now / 1000;
+    const o = { y: 0, mode: 'panic', spin: 0, scaleY: 1, scale: 1, hide: false };
+    switch (c.scene) {
+      case 'pit':
+        o.y = -0.55 * ease(t / 0.3);
+        break;
+      case 'banana':
+        o.spin = t * 18;
+        o.mode = 'wiggle';
+        break;
+      case 'honey':
+        o.mode = 'wiggle';
+        if (v) v.bees.visible = true;
+        break;
+      case 'magnet':
+        o.mode = 'wiggle';
+        o.spin = Math.sin(time * 20) * 0.3;
+        break;
+      case 'net': {
+        const n = c.props.userData.net;
+        n.position.y = Math.max(0.35, 3 - t * 9);
+        o.y = t > 0.35 ? 0.35 + Math.sin(time * 6) * 0.08 : 0;
+        o.mode = 'wiggle';
+        break;
+      }
+      case 'swatter': {
+        const k = ease(t / 0.3);
+        c.props.userData.swing.rotation.x = -1.4 * (1 - k);
+        o.scaleY = t > 0.28 ? 0.25 : 1;
+        o.mode = 'wiggle';
+        break;
+      }
+      case 'vacuum':
+      case 'saved': {
+        const k = Math.max(0, (t - 0.2) / 0.8);
+        if (c.scene === 'vacuum') {
+          o.y = k * 3;
+          o.spin = k * 30;
+          o.scale = Math.max(0.05, 1 - k);
+        } else {
+          o.spin = t * 20;
+        }
+        c.props.userData.vacuum.rotation.z = Math.sin(time * 40) * 0.05;
+        break;
+      }
+      case 'ko':
+        o.mode = 'ko';
+        break;
+      case 'door': {
+        const k = Math.max(0, (t - 0.25) / 0.45);
+        for (const g of this.centerGates) g.open = Math.min(1, t / 0.25);
+        this.exit.open = Math.min(1, k);
+        if (k > 0.5) {
+          const conf = c.props.userData.confetti;
+          conf.visible = true;
+          for (const m of conf.children) {
+            m.position.addScaledVector(m.userData.v, dt);
+            m.userData.v.y -= 6 * dt;
+            m.rotation.x += dt * 8;
+          }
+        }
+        break;
+      }
+      case 'gates':
+        for (const g of this.gates) g.open = Math.min(1, t / 0.6);
+        break;
+      default:
+        break;
+    }
+    if (v) v.override = o;
+    return c;
+  }
+
+  // --- Frame -------------------------------------------------------------------------
+
+  update(now, dt, state, myId, spectateId) {
+    if (!this.maze) return;
+    this.setDoors(state?.phase, dt);
+    const c = this.stepCutscene(now, dt);
+    const time = now / 1000;
+
+    for (const [id, p] of this.players) {
+      if (!p.cur || !p.s) {
+        p.g.visible = false;
+        p.tag.style.display = 'none';
+        continue;
+      }
+      const from = { ...p.cur };
+      const goal = id === myId && p.predicted ? p.predicted : p.target;
+      const k = id === myId ? 1 : 1 - Math.pow(0.0005, dt);
+      p.cur.x += (goal.x - p.cur.x) * k;
+      p.cur.y += (goal.y - p.cur.y) * k;
+      const moved = Math.hypot(p.cur.x - from.x, p.cur.y - from.y) / Math.max(dt, 1e-3);
+      p.speed += (Math.min(1, moved / 3) - p.speed) * 0.3;
+      p.g.position.set(p.cur.x, 0, p.cur.y);
+      p.bear.rotation.y = Math.PI / 2 - p.dir;
+
+      const s = p.s;
+      const o = p.override;
+      p.g.visible = !p.gone || (c && c.victim === p);
+      p.stars.visible = s.state === 'stun' || s.state === 'swatter';
+      p.bees.visible = s.state === 'honey' || (o && c?.scene === 'honey');
+      p.net.visible = s.state === 'net' && !o;
+      p.dust.visible = Boolean(p.inFight) && !c;
+      p.bear.visible = !p.dust.visible;
+
+      let mode = 'walk';
+      let y = 0;
+      let scaleY = 1;
+      let spin = 0;
+      let scale = 1;
+      if (s.state === 'pit') ((y = -0.55), (mode = 'panic'));
+      else if (s.state === 'net') ((y = 0.35 + Math.sin(time * 5) * 0.06), (mode = 'wiggle'));
+      else if (s.state === 'honey') mode = 'wiggle';
+      else if (s.state === 'swatter') scaleY = 0.3;
+      else if (s.state === 'slide') spin = time * 18;
+      const air = (p.airEnd ?? 0) - now;
+      if (air > 0) y += Math.sin(Math.PI * (1 - air / JUMP.ms)) * JUMP.height;
+      if (p.action && now < p.action.until && s.state === 'free') mode = p.action.mode;
+      if (o) ({ y, mode, spin, scaleY, scale } = o);
+      if (s.state === 'ko' && !(o && c?.scene === 'vacuum')) mode = 'ko';
+
+      if (mode === 'ko') {
+        p.bear.rotation.x = -Math.PI / 2;
+        p.bear.position.y = 0.12;
+        animateBear(p.bear, 0, 0);
+      } else {
+        p.bear.rotation.x = 0;
+        p.bear.position.y = y;
+        animateBear(p.bear, time, s.state === 'free' ? p.speed : 0, mode === 'walk' ? 'walk' : mode);
+      }
+      p.bear.rotation.y += spin;
+      p.bear.scale.set(BEAR_SCALE * scale, BEAR_SCALE * scaleY * scale, BEAR_SCALE * scale);
+      p.ring.visible = s.alive;
+      p.g.traverse((m) => {
+        if (m.isMesh && m.material && !Array.isArray(m.material)) {
+          if (!s.alive && !m.material.userData.ghost) {
+            m.material = m.material.clone();
+            m.material.transparent = true;
+            m.material.opacity = 0.45;
+            m.material.userData.ghost = true;
+          }
+        }
+      });
+
+      for (const [i, st] of p.stars.children.entries()) {
+        const a = time * 5 + (i / 3) * Math.PI * 2;
+        st.position.set(Math.cos(a) * 0.25, 0, Math.sin(a) * 0.25);
+      }
+      for (const [i, b] of p.bees.children.entries()) {
+        const a = time * 7 + (i / 4) * Math.PI * 2;
+        b.position.set(Math.cos(a) * 0.35, Math.sin(time * 9 + i) * 0.1, Math.sin(a) * 0.35);
+        b.rotation.y = -a;
+      }
+      if (p.dust.visible) {
+        for (const d of p.dust.children) {
+          const a = time * 9 + d.userData.phase;
+          d.position.set(Math.cos(a) * 0.3, 0.3 + Math.sin(a * 1.7) * 0.15, Math.sin(a * 1.3) * 0.3);
+        }
+      }
+    }
+
+    this.stepFx(dt);
+    for (const g of this.items.values()) {
+      g.userData.model.rotation.y = time * 2;
+      g.userData.model.position.y = 0.45 + Math.sin(time * 3 + g.position.x) * 0.06;
+    }
+
+    // Camera: follow your bear, or fly to whatever the cutscene is about.
+    const focus = this.players.get(spectateId ?? myId);
+    let target = focus?.cur ? new THREE.Vector3(focus.cur.x, 0, focus.cur.y) : new THREE.Vector3(this.maze.size / 2, 0, this.maze.size / 2);
+    let offset = FOLLOW;
+    if (c?.scene === 'gates') {
+      target = new THREE.Vector3(this.maze.size / 2, 0, this.maze.size / 2);
+      offset = new THREE.Vector3(0, 22, 8);
+    } else if (c?.at) {
+      target = new THREE.Vector3(c.at.x, 0, c.at.y);
+      offset = c.scene === 'door' ? new THREE.Vector3(0, 4.2 - Math.min(1, (now - c.start) / c.ms) * 1.2, 3.4) : CLOSE;
+    }
+    this.camTarget.lerp(target, c ? 0.12 : 0.25);
+    const want = this.camTarget.clone().add(offset);
+    this.camera.position.lerp(want, c ? 0.08 : 0.25);
+    this.camera.lookAt(this.camTarget);
+    if (focus?.cur) this.torch.position.set(focus.cur.x, 1.4, focus.cur.y);
+
+    this.renderer.render(this.scene, this.camera);
+    this.updateTags(now);
+  }
+
+  updateTags(now) {
+    const w = this.renderer.domElement.clientWidth;
+    const h = this.renderer.domElement.clientHeight;
+    const v = new THREE.Vector3();
+    for (const p of this.players.values()) {
+      const visible = p.g.visible && p.s && p.s.alive;
+      p.tag.style.display = visible ? '' : 'none';
+      v.set(p.g.position.x, 0.95, p.g.position.z).project(this.camera);
+      const x = (v.x * 0.5 + 0.5) * w;
+      const y = (-v.y * 0.5 + 0.5) * h;
+      if (visible) {
+        p.tag.style.left = `${x}px`;
+        p.tag.style.top = `${y}px`;
+      }
+      if (p.bubble) {
+        if (now > p.bubbleUntil) {
+          p.bubble.remove();
+          p.bubble = null;
+        } else {
+          p.bubble.style.left = `${x}px`;
+          p.bubble.style.top = `${y - 22}px`;
+        }
+      }
+    }
+  }
+
+  resize(w, h) {
+    this.camera.aspect = w / h;
+    // Portrait phones would otherwise see a sliver of maze; widen the view instead.
+    this.camera.fov = w < h ? 60 : 42;
+    this.camera.updateProjectionMatrix();
+  }
+
+  clear() {
+    if (this.root) this.scene.remove(this.root);
+    for (const p of this.players.values()) {
+      p.tag.remove();
+      p.bubble?.remove();
+    }
+    this.players.clear();
+    this.items.clear();
+    this.traps.clear();
+    this.cutscene = null;
+    this.maze = null;
+    this.ready = false;
+    for (const f of this.fx) this.scene.remove(f.mesh);
+    this.fx = [];
+  }
+}
+
+const PLACE_MODE = {
+  shovel: 'dig',
+  honey: 'pour',
+  vacuum: 'pour',
+  magnet: 'pour',
+  leaves: 'toss',
+  banana: 'toss',
+  net: 'dig',
+  swatter: 'dig',
+};
+const BURST = {
+  shovel: 'dirt',
+  leaves: 'leaves',
+  banana: 'banana',
+  honey: 'honey',
+  net: 'rope',
+  swatter: 'puff',
+  magnet: 'sparks',
+  vacuum: 'puff',
+};
+const cube = new THREE.BoxGeometry(0.07, 0.07, 0.07);
+const flake = new THREE.BoxGeometry(0.1, 0.02, 0.07);
+const BURST_LOOK = {
+  dirt: { geo: cube, colors: ['#6b4423', '#8a5a2b', '#4e3018'], count: 16, speed: 1.6, up: 3, life: 0.9, gravity: 9 },
+  leaves: { geo: flake, colors: ['#e07a2a', '#c8452c', '#e8b13a', '#7fa83a'], count: 22, speed: 1.2, up: 4, life: 1.6, gravity: 3 },
+  banana: { geo: flake, colors: ['#ffd84a', '#fff1a0'], count: 10, speed: 1.4, up: 2, life: 0.8, gravity: 8 },
+  honey: {
+    geo: new THREE.SphereGeometry(0.05, 6, 4),
+    colors: ['#f2a516', '#ffcc33'],
+    count: 12,
+    speed: 0.9,
+    up: 2.2,
+    life: 0.9,
+    gravity: 9,
+  },
+  rope: { geo: flake, colors: ['#d9c89a', '#bfa874'], count: 10, speed: 1.2, up: 2, life: 0.8, gravity: 8 },
+  sparks: {
+    geo: new THREE.OctahedronGeometry(0.05),
+    colors: ['#ff4d5e', '#9fe6ff', '#ffffff'],
+    count: 18,
+    speed: 2.2,
+    up: 2.5,
+    life: 0.7,
+    gravity: 4,
+  },
+  puff: {
+    geo: new THREE.SphereGeometry(0.09, 6, 4),
+    colors: ['#f4efe6', '#d8cfc0'],
+    count: 8,
+    speed: 0.8,
+    up: 0.8,
+    life: 0.7,
+    gravity: 0.5,
+  },
+};
+
+function approach(v, goal, dt) {
+  return v < goal ? Math.min(goal, v + dt) : Math.max(goal, v - dt);
+}
