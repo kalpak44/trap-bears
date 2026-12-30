@@ -23,24 +23,31 @@ Floor traps hide among two identical patches of earth and leaves, and **B** jump
 underfoot.
 
 **Keys.** There are only four, so they change hands: the winner of a fight takes one, and a bear who is
-out drops all of theirs. Out of time, the bear with the most keys wins. A rival window in the corner
-shows the nearest other bear live.
+out drops all of theirs. Out of time, the bear with the most keys wins. Other bears show only along a clear line of
+sight; a rival window in the corner is the one exception, showing the nearest other bear live.
 
 **Fights** are 60-second side-view duels: the stick walks, jumps and crouches, A punches, B kicks and
 🛡 blocks. Combos: ↓+A uppercut, A in the air belly flop, B while running a charge, three landed punches
 a flurry, and A A B a spinning kick.
 
-| Trap         | Effect                                          | Counter                      |
-| ------------ | ----------------------------------------------- | ---------------------------- |
-| Лопата       | Pit: held 12 s                                  | Лестница: out in 1.5 s       |
-| Банан        | Slide, then dizzy                               | Кеды                         |
-| Мёд          | Stuck in place 3 s                              | Губка                        |
-| Сетка        | Hung in a net 4 s                               | Ножницы                      |
-| Мухобойка    | Swatted flat: damage and 2 s stun               | Зонтик                       |
-| Электрошокер | Zapped: damage and 2.5 s stun                   | Резиновые перчатки           |
-| Магнит       | Slowed for 8 s                                  | Резиновые сапоги             |
-| Пылесос      | Out of the game; one per house from the hunt on | Шлем-кастрюля: back to spawn |
-| Листья       | Three fake patches with no trap                 | —                            |
+| Trap           | Effect                                                          | Counter                      |
+| -------------- | --------------------------------------------------------------- | ---------------------------- |
+| Лопата         | Pit: held 12 s                                                  | Лестница: out in 1.5 s       |
+| Банан          | Slide, then dizzy                                               | Кеды                         |
+| Мёд            | Stuck in place 3 s                                              | Губка                        |
+| Сетка          | Hung in a net 4 s                                               | Ножницы                      |
+| Мухобойка      | Swatted flat: damage and 2 s stun                               | Зонтик                       |
+| Электрошокер   | Zapped: damage and 2.5 s stun                                   | Резиновые перчатки           |
+| Магнит         | Slowed for 8 s                                                  | Резиновые сапоги             |
+| Пылесос        | Out of the game; one per house from the hunt on                 | Шлем-кастрюля: back to spawn |
+| Пружина        | Bounced a few rooms away, dizzy on landing                      | —                            |
+| Тортомёт       | Pie in the face: own screen covered in cream for 4 s            | Очки для плавания            |
+| Зелье-путаница | Stick reversed for 7 s                                          | Компас                       |
+| Ведро воды     | Soaked and slowed for 5 s                                       | Зонтик                       |
+| Щекоталка      | Laughs for 3 s and drops an item                                | —                            |
+| Вонючка        | Visible to everyone, through walls and on the minimap, for 12 s | Духи                         |
+| Мыльный пузырь | Floats in a bubble for 3 s                                      | —                            |
+| Листья         | Three fake patches with no trap                                 | —                            |
 
 The world freezes for everyone while a capture cutscene plays, so watching never costs anyone time.
 

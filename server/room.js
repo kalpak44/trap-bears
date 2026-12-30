@@ -247,6 +247,11 @@ export class Room {
         speedUntil: 0,
         jumpUntil: 0,
         jumpReadyAt: 0,
+        blindUntil: 0,
+        confusedUntil: 0,
+        wetUntil: 0,
+        stinkUntil: 0,
+        flight: null,
         immuneUntil: 0,
         slide: null,
         inv: [],
@@ -497,6 +502,18 @@ export class Room {
       return;
     }
 
+    if (p.state === 'spring') {
+      const k = Math.min(1, (g - p.flight.t0) / TRAP.spring.flightMs);
+      p.x = p.flight.from.x + (p.flight.to.x - p.flight.from.x) * k;
+      p.y = p.flight.from.y + (p.flight.to.y - p.flight.from.y) * k;
+      if (k >= 1) {
+        p.state = 'stun';
+        p.stateUntil = g + TRAP.spring.stunMs;
+        p.flight = null;
+      }
+      return;
+    }
+
     if (p.state !== 'free' && g >= p.stateUntil) {
       if (p.state === 'pit') {
         for (const [id, t] of this.traps) if (t.occupant === p.id) this.traps.delete(id);
@@ -515,7 +532,10 @@ export class Room {
     let speed = PLAYER.speed;
     if (g < p.speedUntil) speed *= PICKUP.speedFactor;
     if (g < p.slowUntil) speed *= TRAP.magnet.slowFactor;
-    const { mx, my } = p.input;
+    // The potion swaps the stick round: up runs down, left runs right.
+    const flip = g < p.confusedUntil ? -1 : 1;
+    const mx = p.input.mx * flip;
+    const my = p.input.my * flip;
     if (mx || my) {
       const step = (speed * dt) / 1000;
       const r = move(this.maze, p, mx * step, my * step, PLAYER.radius, this.phase);
@@ -702,17 +722,74 @@ export class Room {
       p.stateUntil = g + TRAP.banana.slideMs;
     } else if (t.type === 'magnet') {
       p.slowUntil = g + TRAP.magnet.slowMs;
+    } else if (t.type === 'spring') {
+      const to = this.landingSpot(p);
+      p.state = 'spring';
+      p.flight = { from: { x: p.x, y: p.y }, to, t0: g };
+      p.stateUntil = g + TRAP.spring.flightMs;
+    } else if (t.type === 'pie') {
+      p.blindUntil = g + TRAP.pie.blindMs;
+    } else if (t.type === 'potion') {
+      p.confusedUntil = g + TRAP.potion.confuseMs;
+    } else if (t.type === 'bucket') {
+      p.wetUntil = g + TRAP.bucket.wetMs;
+      p.slowUntil = Math.max(p.slowUntil, p.wetUntil);
+    } else if (t.type === 'stink') {
+      p.stinkUntil = g + TRAP.stink.stinkMs;
+    } else if (t.type === 'tickler') {
+      p.state = 'tickler';
+      p.stateUntil = g + TRAP.tickler.holdMs;
+      this.dropOne(p);
     } else if (t.type === 'vacuum') {
       this.vacuum(p, owner);
       return;
     } else {
-      // honey, net and swatter all hold the bear in place, each with its own animation.
+      // honey, net, swatter, shocker and bubble hold the bear in place, each with its own animation.
       p.state = t.type;
       p.stateUntil = g + TRAP[t.type].holdMs;
     }
     p.hp -= TRAP[t.type].damage;
     this.capture(t.type, p, owner, CUTSCENE_MS, { furniture: fromFurniture });
     if (p.hp <= 0) this.knockOut(p, owner);
+  }
+
+  // A random floor tile a few steps away that the bear could walk to, for the spring.
+  landingSpot(p) {
+    const start = { x: Math.floor(p.x), y: Math.floor(p.y) };
+    const dist2 = new Map([[`${start.x},${start.y}`, 0]]);
+    const queue = [start];
+    const options = [];
+    while (queue.length) {
+      const c = queue.shift();
+      const d = dist2.get(`${c.x},${c.y}`);
+      if (d >= TRAP.spring.minHop && tileAt(this.maze, c.x, c.y) === TILE.FLOOR) options.push(c);
+      if (d >= TRAP.spring.maxHop) continue;
+      for (const [dx, dy] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ]) {
+        const n = { x: c.x + dx, y: c.y + dy };
+        const key = `${n.x},${n.y}`;
+        if (dist2.has(key) || tileAt(this.maze, n.x, n.y) !== TILE.FLOOR) continue;
+        dist2.set(key, d + 1);
+        queue.push(n);
+      }
+    }
+    const to = options[Math.floor(this.rand() * options.length)] ?? start;
+    return { x: center(to.x), y: center(to.y) };
+  }
+
+  // Laughing so hard something falls out of the bag, for anyone to grab.
+  dropOne(p) {
+    if (!p.inv.length) return;
+    const i = Math.floor(this.rand() * p.inv.length);
+    const [it] = p.inv.splice(i, 1);
+    if (p.sel >= p.inv.length) p.sel = Math.max(0, p.inv.length - 1);
+    const id = `i${this.nextId++}`;
+    this.items.set(id, { id, type: it.type, x: p.x + 0.35, y: p.y });
+    this.event({ kind: 'dropped', id: p.id, item: it.type });
   }
 
   vacuum(p, owner) {
@@ -940,6 +1017,11 @@ export class Room {
       slow: g < p.slowUntil,
       fast: g < p.speedUntil,
       air: Math.max(0, p.jumpUntil - g),
+      blind: Math.max(0, p.blindUntil - g),
+      conf: g < p.confusedUntil,
+      wet: g < p.wetUntil,
+      stink: g < p.stinkUntil,
+      hop: p.state === 'spring' ? Math.min(1, (g - p.flight.t0) / TRAP.spring.flightMs) : 0,
       keys: p.keys,
       conn: p.connected,
       zone: zoneOf(this.maze, p.x, p.y),

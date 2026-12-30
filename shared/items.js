@@ -11,6 +11,13 @@ export const ITEMS = {
   vacuum: { kind: 'trap', label: 'Пылесос', icon: '🌪️', hint: 'Выдувает из игры! Шлем спасает' },
   net: { kind: 'trap', label: 'Сетка', icon: '🕸️', hint: 'Поставь невидимую ловушку' },
   shocker: { kind: 'trap', label: 'Электрошокер', icon: '⚡', hint: 'Бзззт! Шерсть дыбом и оглушит' },
+  spring: { kind: 'trap', label: 'Пружина', icon: '🪀', hint: 'Запустит мишку через полдома' },
+  pie: { kind: 'trap', label: 'Тортомёт', icon: '🥧', hint: 'Торт в лицо — ничего не видно!' },
+  potion: { kind: 'trap', label: 'Зелье-путаница', icon: '🧪', hint: 'Право и лево меняются местами' },
+  bucket: { kind: 'trap', label: 'Ведро воды', icon: '🪣', hint: 'Мокрый мишка еле ходит' },
+  tickler: { kind: 'trap', label: 'Щекоталка', icon: '🪶', hint: 'От смеха роняет вещи' },
+  stink: { kind: 'trap', label: 'Вонючка', icon: '💨', hint: 'Все видят, где вонючий мишка' },
+  bubble: { kind: 'trap', label: 'Мыльный пузырь', icon: '🫧', hint: 'Унесёт мишку в пузыре' },
   ladder: { kind: 'passive', label: 'Лестница', icon: '🪜', hint: 'Быстро вылезти из ямы' },
   club: { kind: 'passive', label: 'Подушка-дубина', icon: '🏏', hint: 'Сильнее бьёт в драке', uses: 5 },
   helmet: { kind: 'passive', label: 'Шлем-кастрюля', icon: '🪖', hint: 'Вдвое меньше урона, спасает от пылесоса', uses: 3 },
@@ -20,6 +27,9 @@ export const ITEMS = {
   sneakers: { kind: 'counter', label: 'Кеды', icon: '👟', hint: 'Банан не скользкий' },
   boots: { kind: 'counter', label: 'Резиновые сапоги', icon: '🥾', hint: 'Магнит не тянет' },
   gloves: { kind: 'counter', label: 'Резиновые перчатки', icon: '🧤', hint: 'Электрошокер не бьёт' },
+  goggles: { kind: 'counter', label: 'Очки для плавания', icon: '🥽', hint: 'Торт не попадёт в глаза' },
+  compass: { kind: 'counter', label: 'Компас', icon: '🧭', hint: 'Зелье-путаница не запутает' },
+  perfume: { kind: 'counter', label: 'Духи', icon: '🌸', hint: 'Перебьют любую вонючку' },
   berries: { kind: 'instant', label: 'Ягоды', icon: '🍓', hint: 'Лечат' },
   carrot: { kind: 'instant', label: 'Морковка-турбо', icon: '🥕', hint: 'Бегаешь быстрее' },
   key: { kind: 'key', label: 'Ключ', icon: '🔑', hint: 'Собери все 4 — и выход откроется' },
@@ -27,7 +37,18 @@ export const ITEMS = {
 
 // Which counter defuses which trap. The ladder and the helmet keep their own rules: the
 // ladder shortens a pit, the helmet sends a vacuumed bear home instead of out.
-export const COUNTERS = { swatter: 'umbrella', net: 'scissors', honey: 'sponge', banana: 'sneakers', magnet: 'boots', shocker: 'gloves' };
+export const COUNTERS = {
+  swatter: 'umbrella',
+  bucket: 'umbrella',
+  net: 'scissors',
+  honey: 'sponge',
+  banana: 'sneakers',
+  magnet: 'boots',
+  shocker: 'gloves',
+  pie: 'goggles',
+  potion: 'compass',
+  stink: 'perfume',
+};
 
 // One key hides in each house; the bear holding all four opens the exit for everyone.
 export const KEYS_NEEDED = 4;
@@ -51,12 +72,18 @@ export const FURNITURE = {
 // starts with an advantage.
 export const ZONE_LOADOUT = [
   'shovel',
-  'shovel',
   'leaves',
   'banana',
   'honey',
   'net',
   'shocker',
+  'spring',
+  'pie',
+  'potion',
+  'bucket',
+  'tickler',
+  'stink',
+  'bubble',
   'swatter',
   'magnet',
   'ladder',
@@ -68,6 +95,9 @@ export const ZONE_LOADOUT = [
   'sneakers',
   'boots',
   'gloves',
+  'goggles',
+  'compass',
+  'perfume',
   'berries',
 ];
 

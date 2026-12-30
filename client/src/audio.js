@@ -193,6 +193,18 @@ const SFX = {
     noise(c, o, { dur: 0.8, freq: 800, sweep: 3000, vol: 0.25 });
     tone(c, o, { type: 'triangle', from: 880, dur: 0.1, vol: 0.15, delay: 0.85 });
   },
+  splash: (c, o) => {
+    noise(c, o, { dur: 0.6, freq: 1200, sweep: 300, vol: 0.5, q: 0.6 });
+    tone(c, o, { type: 'sine', from: 500, to: 150, dur: 0.3, vol: 0.2 });
+  },
+  pop: (c, o) => {
+    tone(c, o, { type: 'sine', from: 400, to: 1400, dur: 0.06, vol: 0.4 });
+    noise(c, o, { dur: 0.05, freq: 3000, vol: 0.3, delay: 0.05 });
+  },
+  gulp: (c, o) => {
+    for (let i = 0; i < 3; i++) tone(c, o, { type: 'sine', from: 300 + i * 80, to: 120, dur: 0.12, vol: 0.3, delay: i * 0.15 });
+    tone(c, o, { type: 'triangle', from: 600, to: 1800, dur: 0.4, vol: 0.12, delay: 0.45 });
+  },
   zap: (c, o) => {
     for (let i = 0; i < 6; i++) tone(c, o, { type: 'square', from: 1800 - i * 150, to: 200, dur: 0.07, vol: 0.18, delay: i * 0.07 });
     noise(c, o, { dur: 0.5, freq: 3000, vol: 0.2, q: 2 });

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { TILE, PHASE, JUMP } from '../../shared/constants.js';
-import { tileAt, roomAt, mirror } from '../../shared/maze.js';
+import { tileAt, roomAt, mirror, isPassable } from '../../shared/maze.js';
 import { ZONE_COLORS } from '../../shared/looks.js';
 import { buildBear, animateBear } from './bear.js';
 import { buildItem, buildTrap, buildFurniture, buildDecor, stars, bees, dustCloud, netCage, swatter, vacuum } from './props.js';
@@ -10,9 +10,9 @@ import { FURNITURE_RULES } from '../../shared/constants.js';
 const BEAR_SCALE = 0.42;
 // Hedges stay about bear height and the camera rides above them, so a hedge behind the
 // bear can never hide it; steeper than a shoulder camera for exactly that reason.
-const WALL_H = 0.8;
-const CAM_DIST = 1.9;
-const CAM_HEIGHT = 2.7;
+const WALL_H = 1.25;
+const CAM_DIST = 1.7;
+const CAM_HEIGHT = 3.1;
 const CAM_LOOK_Y = 0.45;
 const CLOSE = new THREE.Vector3(0, 3.6, 2.7);
 const ease = (t) => 1 - (1 - Math.min(1, Math.max(0, t))) ** 3;
@@ -272,6 +272,27 @@ export class World {
     const dust = dustCloud();
     dust.visible = false;
     g.add(dust);
+    // Effects of the newer traps: a soap bubble, a cream face, spinning question marks and a
+    // tickling feather.
+    const shell = new THREE.Mesh(
+      new THREE.SphereGeometry(0.5, 16, 12),
+      new THREE.MeshLambertMaterial({ color: '#bfe6ff', transparent: true, opacity: 0.35, emissive: '#335577' }),
+    );
+    shell.position.y = 0.4;
+    shell.visible = false;
+    g.add(shell);
+    const cream = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.7, 0.2), new THREE.MeshLambertMaterial({ color: '#fff6e8' }));
+    cream.position.set(0, 0, 0.48);
+    cream.visible = false;
+    bear.userData.head.add(cream);
+    const confused = stars();
+    confused.children.forEach((m) => (m.material = new THREE.MeshLambertMaterial({ color: '#b07bff', emissive: '#4a1a99' })));
+    confused.position.y = 1.0;
+    confused.visible = false;
+    g.add(confused);
+    const feather = buildItem('tickler').userData.model;
+    feather.visible = false;
+    g.add(feather);
     this.root.add(g);
 
     const tag = document.createElement('div');
@@ -285,6 +306,11 @@ export class World {
       g,
       bear,
       ring,
+      shell,
+      cream,
+      confused,
+      feather,
+      nextFx: 0,
       stars: s,
       bees: b,
       net,
@@ -515,6 +541,17 @@ export class World {
       v.rotation.y = Math.PI / 2;
       props.add(v);
       props.userData.vacuum = v;
+    } else if (c.scene === 'pie') {
+      const pie = buildItem('pie').userData.model;
+      pie.scale.setScalar(2.2);
+      props.add(pie);
+      props.userData.pie = pie;
+    } else if (c.scene === 'bucket') {
+      const bucket = buildItem('bucket').userData.model;
+      bucket.scale.setScalar(2.5);
+      bucket.position.y = 1.4;
+      props.add(bucket);
+      props.userData.bucket = bucket;
     } else if (c.scene === 'shocker') {
       // Lightning bolts crackle round the bear while it flashes and its fur stands on end.
       const bolts = new THREE.Group();
@@ -599,6 +636,42 @@ export class World {
         o.mode = 'wiggle';
         break;
       }
+      case 'spring':
+        o.y = Math.sin(Math.PI * Math.min(1, t * 1.4)) * 2.2;
+        o.spin = t * 14;
+        break;
+      case 'pie': {
+        const k = Math.min(1, t / 0.3);
+        const pie = c.props.userData.pie;
+        pie.visible = k < 1;
+        pie.position.set(-1.6 * (1 - k), 0.75, 0.3);
+        pie.rotation.z = k * 6;
+        if (v) v.cream.visible = k >= 1;
+        o.mode = k >= 1 ? 'wiggle' : 'walk';
+        break;
+      }
+      case 'potion':
+        o.mode = 'dizzy';
+        o.spin = Math.sin(time * 8) * 0.6;
+        break;
+      case 'bucket': {
+        const b = c.props.userData.bucket;
+        b.rotation.z = Math.min(1, t / 0.3) * 2.6;
+        if (t > 0.3 && Math.floor(time * 10) % 2 === 0) this.burst(c.at.x, c.at.y, 'drops', 0.5);
+        o.mode = 'wiggle';
+        break;
+      }
+      case 'tickler':
+        o.mode = 'dance';
+        break;
+      case 'stink':
+        if (Math.floor(time * 8) % 2 === 0) this.burst(c.at.x, c.at.y, 'stinkpuff', 0.5);
+        o.mode = 'wiggle';
+        break;
+      case 'bubble':
+        o.y = 0.4 + t * 1.2;
+        o.mode = 'panic';
+        break;
       case 'shocker': {
         const flick = Math.floor(time * 20) % 2 === 0;
         c.props.userData.bolts.visible = flick;
@@ -686,11 +759,30 @@ export class World {
       const o = p.override;
       // Booleans only: three.js draws an object whose `visible` is null.
       p.g.visible = !p.gone || Boolean(c && c.victim === p);
+      p.seen = this.canSee(myId, p, c, state?.phase);
+      if (!p.seen) p.g.visible = false;
       p.stars.visible = s.state === 'stun' || s.state === 'swatter' || s.state === 'shocker';
       p.bees.visible = s.state === 'honey' || Boolean(o && c?.scene === 'honey');
       p.net.visible = s.state === 'net' && !o;
       p.dust.visible = Boolean(p.inFight) && !c;
       p.bear.visible = !p.dust.visible;
+      p.shell.visible = s.state === 'bubble' || Boolean(o && c?.scene === 'bubble');
+      p.cream.visible = s.blind > 0;
+      p.confused.visible = s.conf || Boolean(o && c?.scene === 'potion');
+      p.feather.visible = s.state === 'tickler' || Boolean(o && c?.scene === 'tickler');
+      if (p.confused.visible) {
+        for (const [i, m] of p.confused.children.entries())
+          m.position.set(Math.cos(time * 4 + i * 2) * 0.3, 0, Math.sin(time * 4 + i * 2) * 0.3);
+      }
+      if (p.feather.visible) {
+        p.feather.position.set(0.3, 0.45 + Math.sin(time * 20) * 0.08, 0.2);
+        p.feather.rotation.z = Math.sin(time * 25) * 0.6;
+      }
+      // Wet bears drip and stinky ones leave a green trail.
+      if ((s.wet || s.stink) && now >= p.nextFx && p.g.visible) {
+        p.nextFx = now + 260;
+        this.burst(p.cur.x, p.cur.y, s.stink ? 'stinkpuff' : 'drops', 0.4);
+      }
 
       let mode = 'walk';
       let y = 0;
@@ -707,6 +799,9 @@ export class World {
       const air = (p.airEnd ?? 0) - now;
       if (air > 0) y += Math.sin(Math.PI * (1 - air / JUMP.ms)) * JUMP.height;
       if (p.action && now < p.action.until && s.state === 'free') mode = p.action.mode;
+      if (s.hop > 0) ((y += Math.sin(Math.PI * s.hop) * 1.8), (spin = s.hop * 14), (mode = 'panic'));
+      if (s.state === 'bubble') ((y += 0.5 + Math.sin(time * 3) * 0.1), (mode = 'panic'));
+      if (s.state === 'tickler') mode = 'dance';
       if (o) ({ y, mode, spin, scaleY, scale } = o);
       if (s.state === 'ko' && !(o && c?.scene === 'vacuum')) mode = 'ko';
 
@@ -874,6 +969,22 @@ export class World {
     this.renderer.setViewport(0, 0, this.renderer.domElement.clientWidth, h);
   }
 
+  // Other bears show only along a clear line from yours: walls and shut gates hide them.
+  // Cutscenes show everyone, and a bear who is out watches the whole house.
+  canSee(myId, p, c, phase) {
+    if (p.r.id === myId || c) return true;
+    const me = this.players.get(myId);
+    if (!me?.cur || !me.s?.alive) return true;
+    const dx = p.cur.x - me.cur.x;
+    const dy = p.cur.y - me.cur.y;
+    const steps = Math.ceil(Math.hypot(dx, dy) / 0.15);
+    for (let i = 1; i < steps; i++) {
+      const tile = tileAt(this.maze, Math.floor(me.cur.x + (dx * i) / steps), Math.floor(me.cur.y + (dy * i) / steps));
+      if (!isPassable(tile, phase)) return false;
+    }
+    return true;
+  }
+
   chaseOffset() {
     return new THREE.Vector3(-Math.cos(this.camYaw) * CAM_DIST, CAM_HEIGHT - CAM_LOOK_Y, -Math.sin(this.camYaw) * CAM_DIST);
   }
@@ -883,7 +994,9 @@ export class World {
     const h = this.renderer.domElement.clientHeight;
     const v = new THREE.Vector3();
     for (const p of this.players.values()) {
-      const visible = p.g.visible && p.s && p.s.alive && (p.r.id !== this.me || Boolean(this.cutscene));
+      const stinky = Boolean(p.s?.stink) && p.s.alive && p.r.id !== this.me;
+      const visible = (p.g.visible && p.s && p.s.alive && (p.r.id !== this.me || Boolean(this.cutscene))) || stinky;
+      p.tag.classList.toggle('stinky', stinky && !p.seen);
       p.tag.style.display = visible ? '' : 'none';
       v.set(p.g.position.x, 0.95, p.g.position.z).project(this.camera);
       const x = (v.x * 0.5 + 0.5) * w;
@@ -954,6 +1067,24 @@ const cube = new THREE.BoxGeometry(0.07, 0.07, 0.07);
 const flake = new THREE.BoxGeometry(0.1, 0.02, 0.07);
 const BURST_LOOK = {
   pop: { geo: cube, colors: ['#ffd23f', '#ff4d5e', '#3b8cff'], count: 8, speed: 1, up: 3, life: 0.8, gravity: 8 },
+  drops: {
+    geo: new THREE.SphereGeometry(0.04, 6, 4),
+    colors: ['#3b8cff', '#9fe6ff'],
+    count: 6,
+    speed: 0.7,
+    up: 1.2,
+    life: 0.7,
+    gravity: 9,
+  },
+  stinkpuff: {
+    geo: new THREE.SphereGeometry(0.11, 6, 4),
+    colors: ['#9ad04a', '#6f9a2a'],
+    count: 4,
+    speed: 0.3,
+    up: 0.6,
+    life: 1.4,
+    gravity: -0.2,
+  },
   straw: {
     geo: new THREE.BoxGeometry(0.02, 0.12, 0.02),
     colors: ['#e8c34a', '#d4a72c'],

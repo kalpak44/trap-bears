@@ -148,6 +148,58 @@ test('traps can be set while gathering, on the floor or hidden in furniture', ()
   assert.match(scene.caption, /^Сюрприз!/);
 });
 
+test('the new traps: spring, pie, potion, bucket, tickler, stink and bubble', () => {
+  const { room, ids, toHunt, advance, p, skipCutscenes } = setup(2);
+  toHunt();
+  const v = p(1);
+  v.immuneUntil = Infinity;
+  const owner = p(0).id;
+  let n = 0;
+  const hit = (type) => {
+    room.traps.set(`n${++n}`, { id: `n${n}`, type, x: v.x, y: v.y, owner, group: `g${n}`, occupant: null });
+    advance(50);
+    // Through this trap's own cutscene only: the world is frozen while it plays.
+    advance(CUTSCENE_MS + 100);
+  };
+
+  const from = { x: v.x, y: v.y };
+  room.traps.set('sp', { id: 'sp', type: 'spring', x: v.x, y: v.y, owner, group: 'sp', occupant: null });
+  advance(50);
+  assert.equal(v.state, 'spring');
+  skipCutscenes();
+  advance(TRAP.spring.flightMs + 100);
+  assert.ok(Math.hypot(v.x - from.x, v.y - from.y) >= TRAP.spring.minHop - 0.01);
+  advance(TRAP.spring.stunMs + 100);
+  assert.equal(v.state, 'free');
+
+  hit('pie');
+  assert.ok(v.blindUntil > room.g);
+
+  hit('potion');
+  const x0 = v.x;
+  room.handle(ids[1], { t: 'input', mx: 1, my: 0, a: 0, b: 0 });
+  advance(200);
+  room.handle(ids[1], { t: 'input', mx: 0, my: 0, a: 0, b: 0 });
+  assert.ok(v.x <= x0);
+
+  hit('bucket');
+  assert.ok(v.slowUntil > room.g && v.wetUntil > room.g);
+
+  v.inv = [{ type: 'club', uses: 5 }];
+  hit('tickler');
+  assert.equal(v.inv.length, 0);
+  assert.ok([...room.items.values()].some((i) => i.type === 'club'));
+
+  advance(TRAP.tickler.holdMs);
+  hit('stink');
+  assert.ok(v.stinkUntil > room.g);
+
+  hit('bubble');
+  assert.equal(v.state, 'bubble');
+  advance(TRAP.bubble.holdMs + 100);
+  assert.equal(v.state, 'free');
+});
+
 test('a counter defuses its trap and is used up', () => {
   const { room, toHunt, advance, p, skipCutscenes } = setup(2);
   toHunt();

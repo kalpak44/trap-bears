@@ -56,6 +56,13 @@ export const TRAP = {
   swatter: { damage: 15, holdMs: 2_000 },
   magnet: { damage: 0, slowMs: 8_000, slowFactor: 0.55 },
   shocker: { damage: 12, holdMs: 2_500 },
+  spring: { damage: 5, flightMs: 1_100, stunMs: 800, minHop: 2, maxHop: 4 },
+  pie: { damage: 0, blindMs: 4_000 },
+  potion: { damage: 0, confuseMs: 7_000 },
+  bucket: { damage: 0, wetMs: 5_000 },
+  tickler: { damage: 0, holdMs: 3_000 },
+  stink: { damage: 0, stinkMs: 12_000 },
+  bubble: { damage: 0, holdMs: 3_000 },
   // Eliminates outright; a helmet is destroyed instead and the bear lands back at spawn.
   vacuum: { damage: 0 },
 };

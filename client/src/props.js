@@ -267,7 +267,110 @@ function gloves() {
   return g;
 }
 
+function springModel() {
+  const g = new THREE.Group();
+  for (let i = 0; i < 5; i++) {
+    const r = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.02, 4, 12), mat('#cfd8e0'));
+    r.rotation.x = Math.PI / 2;
+    r.position.y = -0.08 + i * 0.05;
+    g.add(r);
+  }
+  mesh(B(0.3, 0.04, 0.3), '#e8263b', 0, 0.18, 0, g);
+  return g;
+}
+
+function pieModel() {
+  const g = new THREE.Group();
+  mesh(new THREE.CylinderGeometry(0.18, 0.15, 0.08, 14), '#d9a35a', 0, 0, 0, g);
+  mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.05, 14), '#fff6e8', 0, 0.06, 0, g);
+  mesh(new THREE.SphereGeometry(0.04, 6, 4), '#e8263b', 0, 0.11, 0, g);
+  return g;
+}
+
+function potionModel() {
+  const g = new THREE.Group();
+  mesh(new THREE.SphereGeometry(0.13, 10, 8), '#9b5cf6', 0, 0, 0, g, { transparent: true, opacity: 0.85, emissive: '#3a1a66' });
+  mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.1, 8), '#cfe7ff', 0, 0.15, 0, g);
+  mesh(B(0.06, 0.04, 0.06), '#8a5a2b', 0, 0.21, 0, g);
+  return g;
+}
+
+function bucketModel() {
+  const g = new THREE.Group();
+  mesh(new THREE.CylinderGeometry(0.15, 0.12, 0.22, 12), '#3b8cff', 0, 0, 0, g);
+  mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.02, 12), '#9fe6ff', 0, 0.1, 0, g);
+  const handle = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.012, 4, 12, Math.PI), mat('#cfd8e0'));
+  handle.position.y = 0.11;
+  g.add(handle);
+  return g;
+}
+
+function ticklerModel() {
+  const g = new THREE.Group();
+  const quill = mesh(B(0.02, 0.4, 0.02), '#ffffff', 0, 0, 0, g);
+  quill.rotation.z = 0.3;
+  const vane = mesh(B(0.12, 0.3, 0.02), '#ff8fd8', 0.04, 0.08, 0, g);
+  vane.rotation.z = 0.3;
+  return g;
+}
+
+function stinkModel() {
+  const g = new THREE.Group();
+  mesh(new THREE.SphereGeometry(0.12, 8, 6), '#5a7a2a', 0, 0, 0, g);
+  for (let i = 0; i < 3; i++)
+    mesh(new THREE.SphereGeometry(0.06, 6, 4), '#9ad04a', Math.cos(i * 2) * 0.12, 0.14 + i * 0.05, Math.sin(i * 2) * 0.12, g, {
+      transparent: true,
+      opacity: 0.7,
+    });
+  return g;
+}
+
+function bubbleModel() {
+  const g = new THREE.Group();
+  mesh(new THREE.SphereGeometry(0.16, 12, 10), '#bfe6ff', 0, 0, 0, g, { transparent: true, opacity: 0.45, emissive: '#335577' });
+  mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.3, 4), '#8a5a2b', 0.2, -0.1, 0, g);
+  return g;
+}
+
+function goggles() {
+  const g = new THREE.Group();
+  for (const s of [-1, 1]) {
+    const lens = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.02, 6, 12), mat('#3b8cff'));
+    lens.position.x = s * 0.08;
+    g.add(lens);
+  }
+  mesh(B(0.32, 0.02, 0.02), '#222222', 0, 0, -0.02, g);
+  return g;
+}
+
+function compass() {
+  const g = new THREE.Group();
+  const body = mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.04, 14), '#ffcc22', 0, 0, 0, g);
+  body.rotation.x = Math.PI / 2;
+  const needle = mesh(B(0.03, 0.18, 0.02), '#e8263b', 0, 0, 0.03, g);
+  needle.rotation.z = 0.5;
+  return g;
+}
+
+function perfume() {
+  const g = new THREE.Group();
+  mesh(B(0.14, 0.16, 0.08), '#ff8fd8', 0, 0, 0, g, { transparent: true, opacity: 0.85 });
+  mesh(B(0.05, 0.06, 0.05), '#ffcc22', 0, 0.11, 0, g);
+  mesh(new THREE.SphereGeometry(0.04, 6, 4), '#e8263b', 0.06, 0.14, 0, g);
+  return g;
+}
+
 const ITEM_BUILDERS = {
+  spring: springModel,
+  pie: pieModel,
+  potion: potionModel,
+  bucket: bucketModel,
+  tickler: ticklerModel,
+  stink: stinkModel,
+  bubble: bubbleModel,
+  goggles,
+  compass,
+  perfume,
   shocker: shockerModel,
   gloves,
   key: keyModel,
@@ -327,6 +430,16 @@ export function buildTrap(t, zoneColor) {
       break;
     case 'shocker':
       model = shockerModel();
+      break;
+    case 'spring':
+    case 'pie':
+    case 'potion':
+    case 'bucket':
+    case 'tickler':
+    case 'stink':
+    case 'bubble':
+      model = ITEM_BUILDERS[t.type]();
+      model.position.y = 0.12;
       break;
     case 'swatter':
       model = swatter(0.8);

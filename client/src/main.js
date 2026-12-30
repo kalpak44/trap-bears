@@ -26,6 +26,13 @@ const TABS = [
 const REASONS = { last: 'Остался последним!', exit: 'Первым добежал до выхода!', time: 'Был ближе всех к выходу!' };
 const SCENE_SFX = {
   shocker: 'zap',
+  spring: 'boing',
+  pie: 'splat',
+  potion: 'gulp',
+  bucket: 'splash',
+  tickler: 'squeak',
+  stink: 'honk',
+  bubble: 'pop',
   pit: 'fall',
   banana: 'slip',
   honey: 'buzz',
@@ -520,6 +527,9 @@ function onEvent(e) {
         toast('Пусто… 🕸️');
       }
       break;
+    case 'dropped':
+      if (e.id === app.me) toast(`От смеха выронил ${ITEMS[e.item].icon}!`);
+      break;
     case 'needkit':
       toast(`Выход пустит только с ${KEYS_NEEDED} ключами 🔑`, 2500);
       break;
@@ -611,6 +621,8 @@ function showOver(s) {
 
 function updateHud(s, me) {
   if (!me) return;
+  // A pie in the face covers your own screen in cream until it drips away.
+  $('pie').style.opacity = me.blind > 0 ? Math.min(1, me.blind / 1500) : 0;
   const pct = Math.max(0, me.hp / PLAYER.maxHp) * 100;
   $('hp-fill').style.width = `${pct}%`;
   $('hp-fill').classList.toggle('low', pct <= 30);
@@ -691,7 +703,9 @@ function frame(now) {
   if (app.screen === 'game' || app.screen === 'over') {
     if (s && app.pred && !s.frozen && (s.phase === PHASE.GATHER || s.phase === PHASE.HUNT || s.phase === PHASE.ESCAPE)) {
       const me = s.players.find((p) => p.id === app.me);
-      const v = moveVector();
+      const raw = moveVector();
+      // Under the potion the server swaps the stick round, so prediction must too.
+      const v = me?.conf ? { x: -raw.x, y: -raw.y } : raw;
       if (me?.state === 'free' && (v.x || v.y) && !app.fight) {
         world.steer(Math.atan2(v.y, v.x), dt);
         let speed = PLAYER.speed;
@@ -825,6 +839,14 @@ function drawMinimap() {
   g.moveTo(x, y);
   g.lineTo(x + Math.cos(world.camYaw) * 9, y + Math.sin(world.camYaw) * 9);
   g.stroke();
+  // A stinky bear gives itself away on everyone's map.
+  for (const p of app.state?.players ?? []) {
+    if (!p.stink || p.id === app.me || !p.alive) continue;
+    g.fillStyle = '#7ec23a';
+    g.beginPath();
+    g.arc(p.x * 5, p.y * 5, 5, 0, Math.PI * 2);
+    g.fill();
+  }
 }
 
 // A bear that is out watches whoever is still playing.

@@ -1147,3 +1147,26 @@ body.in-fight .room-label {
   font-size: 9vmin;
   color: var(--yellow);
 }
+
+/* Cream all over your own screen after a pie in the face. */
+.pie {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.4s;
+  z-index: 14;
+  background:
+    radial-gradient(circle at 30% 35%, #fff8ec 0 16vmin, transparent 17vmin),
+    radial-gradient(circle at 62% 48%, #fff3e0 0 22vmin, transparent 23vmin),
+    radial-gradient(circle at 45% 72%, #fffaf2 0 15vmin, transparent 16vmin),
+    radial-gradient(circle at 80% 25%, #ffefd6 0 11vmin, transparent 12vmin),
+    radial-gradient(circle at 15% 80%, #fff6e8 0 12vmin, transparent 13vmin),
+    radial-gradient(circle at 52% 40%, #ff4d5e 0 2vmin, transparent 2.3vmin);
+}
+.tag.stinky {
+  background: #6f9a2a !important;
+}
+.tag.stinky::before {
+  content: '💨 ';
+}
