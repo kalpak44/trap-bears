@@ -3,7 +3,21 @@ import { TILE, PHASE, JUMP } from '../../shared/constants.js';
 import { tileAt, roomAt, mirror, isPassable } from '../../shared/maze.js';
 import { ZONE_COLORS } from '../../shared/looks.js';
 import { buildBear, animateBear } from './bear.js';
-import { buildItem, buildTrap, buildFurniture, buildDecor, stars, bees, dustCloud, netCage, swatter, vacuum } from './props.js';
+import {
+  buildItem,
+  buildTrap,
+  buildFurniture,
+  buildDecor,
+  stars,
+  bees,
+  dustCloud,
+  netCage,
+  swatter,
+  vacuum,
+  skeleton,
+  mole,
+  flies,
+} from './props.js';
 import { FURNITURE } from '../../shared/items.js';
 import { FURNITURE_RULES } from '../../shared/constants.js';
 
@@ -79,6 +93,7 @@ export class World {
     this.wallMesh = wallMesh;
 
     this.furnishRooms(maze);
+    this.buildDoors(maze);
     this.gates = maze.gates.map((p) => this.fence(p, '#a8743a', '#6b4423'));
     this.centerGates = maze.centerGates.map((p) => this.fence(p, '#ff4d5e', '#ffffff'));
     this.exit = this.exitHatch(maze.exit);
@@ -169,6 +184,80 @@ export class World {
           d.position.set(m.x + 0.5 + (corner ? 0.6 : 0), 0, m.y + 0.5 + (corner ? 0.6 : 0));
           this.root.add(d);
         }
+      }
+    }
+  }
+
+  // A wooden door in every doorway, closed until a bear walks through, then shut behind it.
+  buildDoors(maze) {
+    this.doors = new Map();
+    const wood = new THREE.MeshLambertMaterial({ color: '#b5763a' });
+    const panel = new THREE.MeshLambertMaterial({ color: '#c98a4a' });
+    const knob = new THREE.MeshLambertMaterial({ color: '#ffcc22' });
+    for (const d of maze.doors) {
+      const g = new THREE.Group();
+      g.position.set(d.x + 0.5, 0, d.y + 0.5);
+      if (d.across === 'x') g.rotation.y = Math.PI / 2;
+      const hinge = new THREE.Group();
+      hinge.position.z = -0.44;
+      const h = WALL_H * 0.95;
+      const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.07, h, 0.86), wood);
+      leaf.position.set(0, h / 2, 0.43);
+      hinge.add(leaf);
+      const inset = new THREE.Mesh(new THREE.BoxGeometry(0.08, h * 0.6, 0.55), panel);
+      inset.position.set(0, h * 0.55, 0.43);
+      hinge.add(inset);
+      for (const s of [-1, 1]) {
+        const k = new THREE.Mesh(new THREE.SphereGeometry(0.04, 6, 4), knob);
+        k.position.set(s * 0.06, h * 0.45, 0.75);
+        hinge.add(k);
+      }
+      g.add(hinge);
+      this.root.add(g);
+      this.doors.set(`${d.x},${d.y}`, { ...d, g, hinge, open: 0, wasOpen: false, rig: null });
+    }
+  }
+
+  // Doors swing open for any bear in the doorway and slam shut once it has passed.
+  stepDoors(dt, myId) {
+    const me = this.players.get(myId);
+    for (const door of this.doors.values()) {
+      const cx = door.x + 0.5;
+      const cy = door.y + 0.5;
+      let near = false;
+      for (const p of this.players.values()) {
+        if (p.cur && p.s?.alive && Math.hypot(p.cur.x - cx, p.cur.y - cy) < 0.75) near = true;
+      }
+      const before = door.open;
+      door.open = near ? Math.min(1, door.open + dt * 7) : Math.max(0, door.open - dt * 9);
+      // A little bounce as it slams.
+      const swing = door.open > 0 ? door.open : 0;
+      door.hinge.rotation.y = -1.7 * ease(swing);
+      const audible = me?.cur && Math.hypot(me.cur.x - cx, me.cur.y - cy) < 4;
+      if (audible && before === 0 && door.open > 0) this.onSound?.('creak');
+      if (audible && before > 0 && door.open === 0) this.onSound?.('slam');
+    }
+  }
+
+  // Your own rigged doors carry their trap on top, so you remember which ones.
+  syncDoorRigs(list) {
+    const keep = new Set();
+    for (const [x, y, type] of list ?? []) {
+      const key = `${x},${y}`;
+      keep.add(key);
+      const door = this.doors.get(key);
+      if (!door || door.rig?.type === type) continue;
+      if (door.rig) door.g.remove(door.rig.mesh);
+      const mesh = buildItem(type).userData.model;
+      mesh.position.set(0, WALL_H + 0.15, 0);
+      mesh.scale.setScalar(0.8);
+      door.g.add(mesh);
+      door.rig = { type, mesh };
+    }
+    for (const [key, door] of this.doors) {
+      if (door.rig && !keep.has(key)) {
+        door.g.remove(door.rig.mesh);
+        door.rig = null;
       }
     }
   }
@@ -293,6 +382,10 @@ export class World {
     const feather = buildItem('tickler').userData.model;
     feather.visible = false;
     g.add(feather);
+    const buzz = flies();
+    buzz.position.y = 0.7;
+    buzz.visible = false;
+    g.add(buzz);
     this.root.add(g);
 
     const tag = document.createElement('div');
@@ -310,6 +403,7 @@ export class World {
       cream,
       confused,
       feather,
+      buzz,
       nextFx: 0,
       stars: s,
       bees: b,
@@ -399,6 +493,7 @@ export class World {
     }
     for (const [id, g] of this.items) if (!seen.has(id)) (this.root.remove(g), this.items.delete(id));
 
+    this.syncDoorRigs(state.doorRigs);
     if (state.furniture) this.syncFurniture(state.furniture, ZONE_COLORS[this.roster.get(myId)?.slot] ?? '#fff');
     const tseen = new Set();
     for (const t of state.traps) {
@@ -541,6 +636,37 @@ export class World {
       v.rotation.y = Math.PI / 2;
       props.add(v);
       props.userData.vacuum = v;
+    } else if (c.scene === 'pit') {
+      const m = mole();
+      m.position.set(0.55, -0.3, 0.25);
+      props.add(m);
+      props.userData.mole = m;
+    } else if (c.scene === 'banana') {
+      const peel = buildItem('banana').userData.model;
+      props.add(peel);
+      props.userData.peel = peel;
+    } else if (c.scene === 'magnet') {
+      const m = buildItem('magnet').userData.model;
+      m.scale.setScalar(2.4);
+      m.position.set(1.1, 0.4, 0);
+      props.add(m);
+      props.userData.magnet = m;
+    } else if (c.scene === 'honeybucket') {
+      const bucket = buildItem('bucket').userData.model;
+      bucket.scale.setScalar(2.4);
+      bucket.position.y = 1.5;
+      bucket.children.forEach((m) => m.material && (m.material = m.material.clone()));
+      bucket.children[1].material.color.set('#f2a516');
+      props.add(bucket);
+      const stream = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.08, 0.14, 1.2, 8),
+        new THREE.MeshLambertMaterial({ color: '#f2a516', transparent: true, opacity: 0.9 }),
+      );
+      stream.position.y = 0.9;
+      stream.visible = false;
+      props.add(stream);
+      props.userData.bucket = bucket;
+      props.userData.stream = stream;
     } else if (c.scene === 'pie') {
       const pie = buildItem('pie').userData.model;
       pie.scale.setScalar(2.2);
@@ -571,6 +697,11 @@ export class World {
       }
       props.add(bolts);
       props.userData.bolts = bolts;
+      const bones = skeleton();
+      bones.scale.setScalar(BEAR_SCALE);
+      bones.visible = false;
+      props.add(bones);
+      props.userData.bones = bones;
     } else if (c.scene === 'net') {
       const n = netCage(0.5);
       props.add(n);
@@ -590,12 +721,20 @@ export class World {
       props.add(confetti);
       props.userData.confetti = confetti;
     }
-    this.cutscene = { ...c, at, victim, props, start: performance.now(), end: performance.now() + c.ms };
+    if (c.scene === 'pie' && victim) {
+      const tongue = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.06, 0.3), new THREE.MeshLambertMaterial({ color: '#ff6f9a' }));
+      tongue.position.set(0, -0.25, 0.62);
+      tongue.visible = false;
+      victim.bear.userData.head.add(tongue);
+      props.userData.tongue = tongue;
+    }
+    this.cutscene = { ...c, at, victim, props, start: performance.now(), end: performance.now() + c.ms, popped: new Set() };
     if (c.scene === 'vacuum' && victim) victim.gone = true;
   }
 
   endCutsceneProps() {
     if (this.cutscene?.props) this.root.remove(this.cutscene.props);
+    this.cutscene?.props?.userData.tongue?.removeFromParent();
   }
 
   stepCutscene(now, dt) {
@@ -605,7 +744,7 @@ export class World {
     if (t >= 1) {
       this.endCutsceneProps();
       if (c.victim) c.victim.override = null;
-      if (c.scene === 'shocker' && c.victim)
+      if ((c.scene === 'shocker' || c.scene === 'potion' || c.scene === 'honeybucket') && c.victim)
         c.victim.bear.traverse((m) => m.isMesh && m.material?.emissive && m.material.emissive.set('#000000'));
       this.cutscene = null;
       return null;
@@ -614,31 +753,79 @@ export class World {
     const time = now / 1000;
     const o = { y: 0, mode: 'panic', spin: 0, scaleY: 1, scale: 1, hide: false };
     switch (c.scene) {
-      case 'pit':
+      case 'pit': {
         o.y = -0.55 * ease(t / 0.3);
+        const m = c.props.userData.mole;
+        m.position.y = t < 0.45 ? -0.3 : Math.min(0.08, -0.3 + (t - 0.45) * 3) + Math.abs(Math.sin(time * 14)) * 0.04;
+        m.rotation.z = Math.sin(time * 14) * 0.15;
         break;
-      case 'banana':
-        o.spin = t * 18;
-        o.mode = 'wiggle';
+      }
+      case 'banana': {
+        // A backflip off the peel, then flat on the back with the legs in the air.
+        const k = Math.min(1, t / 0.35);
+        o.flip = k < 1 ? -k * Math.PI * 2 : -Math.PI / 2;
+        o.y = k < 1 ? Math.sin(Math.PI * k) * 0.9 : 0.1;
+        o.mode = 'panic';
+        const peel = c.props.userData.peel;
+        peel.position.set(0.3, 0.2 + Math.sin(Math.PI * Math.min(1, t / 0.7)) * 1.8, 0);
+        peel.rotation.set(time * 9, time * 7, 0);
         break;
+      }
       case 'honey':
-        o.mode = 'wiggle';
+        o.mode = t > 0.3 ? 'scratch' : 'wiggle';
         if (v) v.bees.visible = true;
+        if (Math.floor(time * 6) % 2 === 0) this.burst(c.at.x, c.at.y, 'honeydrip', 0.4);
         break;
-      case 'magnet':
-        o.mode = 'wiggle';
-        o.spin = Math.sin(time * 20) * 0.3;
+      case 'magnet': {
+        // Dragged towards the magnet on its heels, sparks flying.
+        o.mode = 'walk';
+        o.dx = Math.min(1, t * 1.4) * 0.7;
+        o.roll = -0.35;
+        if (Math.floor(time * 12) % 3 === 0) this.burst(c.at.x + 1.1, c.at.y, 'sparks', 0.3);
+        c.props.userData.magnet.rotation.z = Math.sin(time * 30) * 0.08;
         break;
+      }
       case 'net': {
         const n = c.props.userData.net;
         n.position.y = Math.max(0.35, 3 - t * 9);
-        o.y = t > 0.35 ? 0.35 + Math.sin(time * 6) * 0.08 : 0;
-        o.mode = 'wiggle';
+        o.y = t > 0.35 ? 0.9 : 0;
+        // Caught, then hung upside down and swinging like a pendulum.
+        if (t > 0.35) {
+          o.flip = Math.PI;
+          o.roll = Math.sin(time * 5) * 0.5;
+          n.position.y = 0.9;
+          n.rotation.z = o.roll;
+        }
+        o.mode = 'panic';
+        break;
+      }
+      case 'honeybucket': {
+        // The bucket tips, honey pours, the bear turns golden and shakes it off in disgust.
+        const k = Math.min(1, t / 0.25);
+        c.props.userData.bucket.rotation.z = k * 2.6;
+        c.props.userData.stream.visible = t > 0.2 && t < 0.5;
+        c.props.userData.stream.scale.x = c.props.userData.stream.scale.z = 1 + Math.sin(time * 30) * 0.15;
+        if (t > 0.25 && v) v.bear.traverse((m) => m.isMesh && m.material?.emissive && m.material.emissive.set('#6a4200'));
+        if (Math.floor(time * 10) % 2 === 0) this.burst(c.at.x, c.at.y, 'honeydrip', 0.6);
+        o.mode = t > 0.4 ? 'eww' : 'panic';
+        o.scaleY = t > 0.25 && t < 0.4 ? 0.85 : 1;
+        break;
+      }
+      case 'soap': {
+        // Flattened against the wall, then sliding slowly down it under circling stars.
+        const k = Math.min(1, t / 0.15);
+        o.flatZ = 1 - 0.65 * k + (t > 0.6 ? (t - 0.6) * 1.2 : 0);
+        o.scaleY = 1.15;
+        o.y = 0.5 * (1 - Math.min(1, Math.max(0, (t - 0.25) / 0.5)));
+        o.mode = 'panic';
+        if (v) v.stars.visible = true;
         break;
       }
       case 'spring':
-        o.y = Math.sin(Math.PI * Math.min(1, t * 1.4)) * 2.2;
+        // Several bounces, each one lower than the last.
+        o.y = Math.abs(Math.sin(t * Math.PI * 3)) * 2.2 * (1 - t * 0.75);
         o.spin = t * 14;
+        o.scaleY = o.y < 0.15 ? 0.7 : 1.15;
         break;
       case 'pie': {
         const k = Math.min(1, t / 0.3);
@@ -648,33 +835,57 @@ export class World {
         pie.rotation.z = k * 6;
         if (v) v.cream.visible = k >= 1;
         o.mode = k >= 1 ? 'wiggle' : 'walk';
+        if (c.props.userData.tongue) c.props.userData.tongue.visible = t > 0.55 && Math.floor(time * 6) % 2 === 0;
         break;
       }
-      case 'potion':
+      case 'potion': {
         o.mode = 'dizzy';
         o.spin = Math.sin(time * 8) * 0.6;
+        const tint = new THREE.Color().setHSL((time * 0.8) % 1, 0.9, 0.35);
+        if (v) v.bear.traverse((m) => m.isMesh && m.material?.emissive && m.material.emissive.copy(tint));
+        if (Math.floor(time * 5) % 2 === 0) this.burst(c.at.x, c.at.y, 'bubbles', 0.3);
         break;
+      }
       case 'bucket': {
         const b = c.props.userData.bucket;
         b.rotation.z = Math.min(1, t / 0.3) * 2.6;
         if (t > 0.3 && Math.floor(time * 10) % 2 === 0) this.burst(c.at.x, c.at.y, 'drops', 0.5);
         o.mode = 'wiggle';
+        // Shaking itself dry like a wet dog.
+        if (t > 0.55) {
+          o.spin = Math.sin(time * 45) * 0.6;
+          this.burst(c.at.x, c.at.y, 'drops', 0.25);
+        }
         break;
       }
       case 'tickler':
-        o.mode = 'dance';
+        // Rolling about on the floor with laughter.
+        o.mode = 'panic';
+        o.flip = -Math.PI / 2;
+        o.y = 0.15;
+        o.roll = Math.sin(time * 9) * 0.7;
         break;
       case 'stink':
         if (Math.floor(time * 8) % 2 === 0) this.burst(c.at.x, c.at.y, 'stinkpuff', 0.5);
-        o.mode = 'wiggle';
+        o.mode = 'nose';
         break;
       case 'bubble':
-        o.y = 0.4 + t * 1.2;
+        o.y = 0.4 + Math.min(t, 0.85) * 1.2;
         o.mode = 'panic';
+        o.spin = time * 1.5;
+        if (t > 0.88 && !c.popped.has('bubble-pop')) {
+          c.popped.add('bubble-pop');
+          this.burst(c.at.x, c.at.y, 'bubbles', 1.5);
+          if (v) v.shell.visible = false;
+        }
         break;
       case 'shocker': {
         const flick = Math.floor(time * 20) % 2 === 0;
         c.props.userData.bolts.visible = flick;
+        // Cartoon X-ray: the skeleton flashes through every other frame.
+        c.props.userData.bones.visible = flick;
+        c.props.userData.bones.rotation.y = Math.PI / 2 - (v?.dir ?? 0);
+        o.hide = flick;
         c.props.userData.bolts.rotation.y = time * 6;
         o.mode = 'panic';
         o.spin = Math.sin(time * 70) * 0.2;
@@ -686,6 +897,12 @@ export class World {
         const k = ease(t / 0.3);
         c.props.userData.swing.rotation.x = -1.4 * (1 - k);
         o.scaleY = t > 0.28 ? 0.25 : 1;
+        // Peeled off the floor at the end, wobbling back into shape like jelly.
+        if (t > 0.7) {
+          const u = (t - 0.7) / 0.3;
+          o.scaleY = 1 + Math.sin(u * Math.PI * 3) * 0.45 * (1 - u);
+          c.props.userData.swing.rotation.x = -1.4 * Math.min(1, u * 2);
+        }
         o.mode = 'wiggle';
         break;
       }
@@ -727,8 +944,27 @@ export class World {
       default:
         break;
     }
+    for (const [at, text] of SCENE_WORDS[c.scene] ?? []) {
+      if (t < at || c.popped.has(at)) continue;
+      c.popped.add(at);
+      this.popWord(text, c.at, c.scene === 'pit' && text === 'Хи-хи!' ? 0.55 : 0);
+      if (HEAVY.has(c.scene) && at === SCENE_WORDS[c.scene][0][0]) this.camShake = 0.35;
+    }
     if (v) v.override = o;
     return c;
+  }
+
+  // A comic sound word over a spot in the world, drawn in the cutscene layer.
+  popWord(text, at, dx = 0) {
+    if (!at) return;
+    const v = new THREE.Vector3(at.x + dx, 1.1, at.y).project(this.camera);
+    const el = document.createElement('div');
+    el.className = 'pow world-pow';
+    el.textContent = text;
+    el.style.left = `${(v.x * 0.5 + 0.5) * 100}%`;
+    el.style.top = `${(-v.y * 0.5 + 0.5) * 100}%`;
+    document.getElementById('cutscene').appendChild(el);
+    setTimeout(() => el.remove(), 900);
   }
 
   // --- Frame -------------------------------------------------------------------------
@@ -736,6 +972,7 @@ export class World {
   update(now, dt, state, myId, spectateId) {
     if (!this.maze) return;
     this.setDoors(state?.phase, dt);
+    this.stepDoors(dt, myId);
     const c = this.stepCutscene(now, dt);
     const time = now / 1000;
 
@@ -770,6 +1007,15 @@ export class World {
       p.cream.visible = s.blind > 0;
       p.confused.visible = s.conf || Boolean(o && c?.scene === 'potion');
       p.feather.visible = s.state === 'tickler' || Boolean(o && c?.scene === 'tickler');
+      p.buzz.visible = s.stink || Boolean(o && c?.scene === 'stink');
+      if (p.buzz.visible) {
+        for (const [i, f] of p.buzz.children.entries()) {
+          const a = time * (5 + i) + i * 1.6;
+          f.position.set(Math.cos(a) * 0.35, Math.sin(time * 9 + i) * 0.15, Math.sin(a) * 0.35);
+        }
+      }
+      if (p.shell.visible)
+        p.shell.scale.set(1 + Math.sin(time * 11) * 0.07, 1 - Math.sin(time * 11) * 0.07, 1 + Math.cos(time * 11) * 0.07);
       if (p.confused.visible) {
         for (const [i, m] of p.confused.children.entries())
           m.position.set(Math.cos(time * 4 + i * 2) * 0.3, 0, Math.sin(time * 4 + i * 2) * 0.3);
@@ -778,10 +1024,17 @@ export class World {
         p.feather.position.set(0.3, 0.45 + Math.sin(time * 20) * 0.08, 0.2);
         p.feather.rotation.z = Math.sin(time * 25) * 0.6;
       }
-      // Wet bears drip and stinky ones leave a green trail.
-      if ((s.wet || s.stink) && now >= p.nextFx && p.g.visible) {
-        p.nextFx = now + 260;
-        this.burst(p.cur.x, p.cur.y, s.stink ? 'stinkpuff' : 'drops', 0.4);
+      // Wet bears drip, sticky ones drip honey, stinky ones leave a green trail, and a
+      // sliding bear leaves soap bubbles.
+      if ((s.wet || s.stink || s.sticky || s.state === 'skate') && now >= p.nextFx && p.g.visible) {
+        p.nextFx = now + (s.state === 'skate' ? 120 : 260);
+        const kind = s.state === 'skate' ? 'bubbles' : s.stink ? 'stinkpuff' : s.sticky ? 'honeydrip' : 'drops';
+        this.burst(p.cur.x, p.cur.y, kind, 0.4);
+      }
+      // A honey-soaked bear glows golden until it has dried off.
+      if (Boolean(s.sticky) !== Boolean(p.golden) && !(o && c?.scene === 'shocker')) {
+        p.golden = Boolean(s.sticky);
+        p.bear.traverse((m) => m.isMesh && m.material?.emissive && m.material.emissive.set(p.golden ? '#6a4200' : '#000000'));
       }
 
       let mode = 'walk';
@@ -802,7 +1055,13 @@ export class World {
       if (s.hop > 0) ((y += Math.sin(Math.PI * s.hop) * 1.8), (spin = s.hop * 14), (mode = 'panic'));
       if (s.state === 'bubble') ((y += 0.5 + Math.sin(time * 3) * 0.1), (mode = 'panic'));
       if (s.state === 'tickler') mode = 'dance';
+      if (s.state === 'skate') mode = 'skate';
+      if (s.state === 'honeybucket') mode = 'eww';
       if (o) ({ y, mode, spin, scaleY, scale } = o);
+      const flip = o?.flip ?? 0;
+      const roll = o?.roll ?? 0;
+      if (o?.dx) p.g.position.x += o.dx;
+      if (o?.hide) p.bear.visible = false;
       if (s.state === 'ko' && !(o && c?.scene === 'vacuum')) mode = 'ko';
 
       if (mode === 'ko') {
@@ -810,12 +1069,13 @@ export class World {
         p.bear.position.y = 0.12;
         animateBear(p.bear, 0, 0);
       } else {
-        p.bear.rotation.x = 0;
+        p.bear.rotation.x = flip;
         p.bear.position.y = y;
         animateBear(p.bear, time, s.state === 'free' ? p.speed : 0, mode === 'walk' ? 'walk' : mode);
       }
       p.bear.rotation.y += spin;
-      p.bear.scale.set(BEAR_SCALE * scale, BEAR_SCALE * scaleY * scale, BEAR_SCALE * scale);
+      p.bear.rotation.z = roll;
+      p.bear.scale.set(BEAR_SCALE * scale, BEAR_SCALE * scaleY * scale, BEAR_SCALE * scale * (o?.flatZ ?? 1));
       p.ring.visible = s.alive;
       p.g.traverse((m) => {
         if (m.isMesh && m.material && !Array.isArray(m.material)) {
@@ -887,6 +1147,11 @@ export class World {
     const want = this.camTarget.clone().add(offset);
     this.camera.position.lerp(want, c ? 0.08 : 0.3);
     this.camera.lookAt(this.camTarget);
+    if (this.camShake > 0) {
+      this.camera.position.x += (Math.random() - 0.5) * this.camShake;
+      this.camera.position.y += (Math.random() - 0.5) * this.camShake;
+      this.camShake = Math.max(0, this.camShake - dt * 1.2);
+    }
     if (focus?.cur) this.torch.position.set(focus.cur.x, 1.4, focus.cur.y);
 
     this.trimHedges(c ? null : focus?.cur);
@@ -964,7 +1229,11 @@ export class World {
     this.renderer.setScissorTest(true);
     this.renderer.setScissor(r.left, h - r.bottom, r.width, r.height);
     this.renderer.setViewport(r.left, h - r.bottom, r.width, r.height);
+    // The window is the one view that shows its bear through walls, so lift the hiding here.
+    const hidden = !rival.g.visible;
+    rival.g.visible = true;
     this.renderer.render(this.scene, this.pipCam);
+    if (hidden) rival.g.visible = false;
     this.renderer.setScissorTest(false);
     this.renderer.setViewport(0, 0, this.renderer.domElement.clientWidth, h);
   }
@@ -979,8 +1248,11 @@ export class World {
     const dy = p.cur.y - me.cur.y;
     const steps = Math.ceil(Math.hypot(dx, dy) / 0.15);
     for (let i = 1; i < steps; i++) {
-      const tile = tileAt(this.maze, Math.floor(me.cur.x + (dx * i) / steps), Math.floor(me.cur.y + (dy * i) / steps));
-      if (!isPassable(tile, phase)) return false;
+      const tx = Math.floor(me.cur.x + (dx * i) / steps);
+      const ty = Math.floor(me.cur.y + (dy * i) / steps);
+      if (!isPassable(tileAt(this.maze, tx, ty), phase)) return false;
+      const door = this.doors.get(`${tx},${ty}`);
+      if (door && door.open < 0.5) return false;
     }
     return true;
   }
@@ -1032,6 +1304,7 @@ export class World {
     }
     this.players.clear();
     this.furniture.clear();
+    this.doors = new Map();
     this.pipTarget = null;
     this.items.clear();
     this.traps.clear();
@@ -1067,6 +1340,24 @@ const cube = new THREE.BoxGeometry(0.07, 0.07, 0.07);
 const flake = new THREE.BoxGeometry(0.1, 0.02, 0.07);
 const BURST_LOOK = {
   pop: { geo: cube, colors: ['#ffd23f', '#ff4d5e', '#3b8cff'], count: 8, speed: 1, up: 3, life: 0.8, gravity: 8 },
+  honeydrip: {
+    geo: new THREE.SphereGeometry(0.05, 6, 4),
+    colors: ['#f2a516', '#ffcc33'],
+    count: 4,
+    speed: 0.3,
+    up: 0.3,
+    life: 0.9,
+    gravity: 6,
+  },
+  bubbles: {
+    geo: new THREE.SphereGeometry(0.07, 8, 6),
+    colors: ['#dff6ff', '#ffd6f4', '#e8ffd6'],
+    count: 6,
+    speed: 0.6,
+    up: 1.4,
+    life: 1.2,
+    gravity: -0.6,
+  },
   drops: {
     geo: new THREE.SphereGeometry(0.04, 6, 4),
     colors: ['#3b8cff', '#9fe6ff'],
@@ -1207,6 +1498,58 @@ function plasterTexture() {
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
+
+// The sound word each cutscene shows, and when (as a share of its length).
+const SCENE_WORDS = {
+  pit: [
+    [0.25, 'БУХ!'],
+    [0.6, 'Хи-хи!'],
+  ],
+  banana: [[0.3, 'ВЖИХ!']],
+  honey: [[0.2, 'ЧАВК!']],
+  net: [[0.3, 'ХВАТЬ!']],
+  swatter: [
+    [0.28, 'ШЛЁП!'],
+    [0.75, 'БОИНЬ!'],
+  ],
+  magnet: [[0.15, 'ДЗЫНЬ!']],
+  vacuum: [[0.2, 'ВЖЖЖУХ!']],
+  shocker: [[0.1, 'БЗЗЗТ!']],
+  spring: [
+    [0.05, 'БОИНГ!'],
+    [0.38, 'БОИНГ!'],
+    [0.7, 'боинг…'],
+  ],
+  pie: [
+    [0.3, 'ПЛЮХ!'],
+    [0.62, 'Ням!'],
+  ],
+  potion: [[0.15, 'БУЛЬК!']],
+  bucket: [
+    [0.3, 'ПЛЮХ!'],
+    [0.6, 'ТРЯСЬ-ТРЯСЬ!'],
+  ],
+  tickler: [
+    [0.2, 'ХА!'],
+    [0.45, 'ХА-ХА!'],
+    [0.7, 'ХА-ХА-ХА!'],
+  ],
+  stink: [[0.2, 'ФУ-У-У!']],
+  honeybucket: [
+    [0.15, 'ПЛЮХ!'],
+    [0.5, 'ФУ-У-У!'],
+    [0.75, 'ЧАВК-ЧАВК'],
+  ],
+  soap: [
+    [0.05, 'БАМ!'],
+    [0.55, 'ой…'],
+  ],
+  bubble: [[0.88, 'ПУФ!']],
+  saved: [[0.2, 'НЕ-А!']],
+  ko: [[0.3, 'ХР-Р-Р…']],
+};
+// These hit hard enough to shake the camera.
+const HEAVY = new Set(['pit', 'swatter', 'shocker', 'bucket', 'vacuum', 'spring', 'soap', 'honeybucket']);
 
 function approach(v, goal, dt) {
   return v < goal ? Math.min(goal, v + dt) : Math.max(goal, v - dt);

@@ -400,6 +400,24 @@ export function animateBear(bear, t, speed, mode = 'walk') {
     u.body.rotation.z = Math.sin(t * 5) * 0.25;
     u.arms[0].rotation.z = -0.9 + Math.sin(t * 6) * 0.4;
     u.arms[1].rotation.z = 0.9 + Math.cos(t * 6) * 0.4;
+  } else if (mode === 'eww') {
+    // Arms held out wide, shaking the honey off in disgust.
+    u.arms[0].rotation.z = -1.3 + Math.sin(t * 30) * 0.2;
+    u.arms[1].rotation.z = 1.3 - Math.sin(t * 30) * 0.2;
+    u.head.rotation.y = Math.sin(t * 12) * 0.4;
+    u.body.rotation.x = -0.15;
+  } else if (mode === 'skate') {
+    // Windmilling arms, leaning back, feet skidding apart.
+    u.arms[0].rotation.x = t * 18;
+    u.arms[1].rotation.x = t * 18 + Math.PI;
+    u.body.rotation.x = -0.35;
+    u.legs[0].rotation.z = -0.35;
+    u.legs[1].rotation.z = 0.35;
+  } else if (mode === 'nose') {
+    u.arms[1].rotation.x = -2.4;
+    u.arms[1].rotation.z = 0.5;
+    u.head.rotation.z = Math.sin(t * 6) * 0.2;
+    u.body.rotation.x = -0.15;
   } else if (mode === 'peek') {
     u.arms[0].rotation.x = -2.6;
     u.arms[1].rotation.x = -2.6;

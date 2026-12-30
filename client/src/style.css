@@ -1170,3 +1170,8 @@ body.in-fight .room-label {
 .tag.stinky::before {
   content: '💨 ';
 }
+
+.world-pow {
+  font-size: 7vmin;
+  z-index: 16;
+}

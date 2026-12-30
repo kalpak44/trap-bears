@@ -25,6 +25,8 @@ const TABS = [
 ];
 const REASONS = { last: 'Остался последним!', exit: 'Первым добежал до выхода!', time: 'Был ближе всех к выходу!' };
 const SCENE_SFX = {
+  honeybucket: 'splash',
+  soap: 'splat',
   shocker: 'zap',
   spring: 'boing',
   pie: 'splat',
@@ -58,6 +60,7 @@ const fightScene = new FightScene(renderer);
 const controls = new Controls();
 const audio = new Audio();
 fightScene.onSay = (text) => audio.voice(text);
+world.onSound = (name) => audio.sfx(name);
 fightScene.onCombo = () => {
   audio.sfx('crit');
   audio.sfx('honk');
@@ -509,6 +512,8 @@ function onEvent(e) {
       $('cut-caption').textContent = e.caption;
       audio.sfx(SCENE_SFX[e.scene] ?? 'boing');
       if (e.scene === 'door' || e.scene === 'gates') audio.voice(e.caption);
+      // Every caught prank ends on a comedy sting, as if an audience were watching.
+      if (e.victim) setTimeout(() => audio.sfx(Math.random() < 0.5 ? 'rimshot' : 'wahwah'), Math.max(0, e.ms - 700));
       clearTimeout(app.cutTimer);
       app.cutTimer = setTimeout(() => {
         $('cutscene').classList.add('hidden');
@@ -529,6 +534,9 @@ function onEvent(e) {
       break;
     case 'dropped':
       if (e.id === app.me) toast(`От смеха выронил ${ITEMS[e.item].icon}!`);
+      break;
+    case 'skate':
+      audio.sfx('slip');
       break;
     case 'needkit':
       toast(`Выход пустит только с ${KEYS_NEEDED} ключами 🔑`, 2500);

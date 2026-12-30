@@ -56,6 +56,7 @@ export class Room {
     this.maze = null;
     this.items = new Map();
     this.furniture = new Map();
+    this.doors = new Map();
     this.traps = new Map();
     this.fights = new Map();
     this.cutscene = null;
@@ -251,6 +252,8 @@ export class Room {
         confusedUntil: 0,
         wetUntil: 0,
         stinkUntil: 0,
+        stickyUntil: 0,
+        skate: null,
         flight: null,
         immuneUntil: 0,
         slide: null,
@@ -269,6 +272,7 @@ export class Room {
     this.traps.clear();
     this.fights.clear();
     this.placeFurniture();
+    this.doors = new Map(this.maze.doors.map((d) => [`${d.x},${d.y}`, { ...d, rig: null }]));
     this.phase = PHASE.GATHER;
     this.phaseEndsAt = this.g + phaseMs('gather');
     this.nextRespawnAt = Infinity;
@@ -502,6 +506,27 @@ export class Room {
       return;
     }
 
+    if (p.state === 'skate') {
+      const step = (PLAYER.speed * TRAP.soap.slideSpeed * dt) / 1000;
+      const r = move(this.maze, p, p.skate.x * step, p.skate.y * step, PLAYER.radius, this.phase);
+      p.x = r.x;
+      p.y = r.y;
+      if (r.blocked) {
+        // Smack into the wall: flattened, then dizzy.
+        p.state = 'stun';
+        p.stateUntil = g + TRAP.soap.stunMs;
+        p.hp -= TRAP.soap.damage;
+        const owner = this.players.get(p.skate.owner);
+        this.capture('soap', p, owner, CUTSCENE_MS, { wall: { x: Math.sign(p.skate.x), y: Math.sign(p.skate.y) } });
+        p.skate = null;
+        if (p.hp <= 0) this.knockOut(p, owner);
+      } else if (g >= p.stateUntil) {
+        p.state = 'free';
+        p.skate = null;
+      }
+      return;
+    }
+
     if (p.state === 'spring') {
       const k = Math.min(1, (g - p.flight.t0) / TRAP.spring.flightMs);
       p.x = p.flight.from.x + (p.flight.to.x - p.flight.from.x) * k;
@@ -571,6 +596,18 @@ export class Room {
     const def = ITEMS[held.type];
     if (def.kind !== 'trap') {
       this.event({ kind: 'hint', id: p.id, item: held.type, private: p.id });
+      return;
+    }
+    // Standing in a doorway, the trap goes over the door and falls on whoever opens it next.
+    const door = held.type === 'leaves' ? null : this.doors.get(`${Math.floor(p.x)},${Math.floor(p.y)}`);
+    if (door) {
+      if (door.rig) {
+        this.event({ kind: 'occupied', private: p.id });
+        return;
+      }
+      door.rig = { type: held.type === 'shovel' ? 'pit' : held.type, owner: p.id };
+      this.consume(p, p.sel);
+      this.event({ kind: 'placed', id: p.id, item: held.type, x: center(door.x), y: center(door.y), door: true });
       return;
     }
     const piece = held.type === 'leaves' ? null : this.nearFurniture(p);
@@ -679,6 +716,13 @@ export class Room {
   }
 
   triggerTraps(p) {
+    const door = this.doors.get(`${Math.floor(p.x)},${Math.floor(p.y)}`);
+    if (door?.rig && door.rig.owner !== p.id) {
+      const trap = { ...door.rig, x: center(door.x), y: center(door.y) };
+      door.rig = null;
+      this.applyTrap(p, trap, 'door');
+      return;
+    }
     // A bear in the air clears whatever is under it.
     if (this.g < p.jumpUntil) return;
     for (const [id, t] of this.traps) {
@@ -714,7 +758,7 @@ export class Room {
       if (ladder >= 0) this.consume(p, ladder);
       p.state = 'pit';
       p.stateUntil = g + (ladder >= 0 ? TRAP.pit.ladderMs : TRAP.pit.holdMs);
-      if (!fromFurniture) t.occupant = p.id;
+      if (fromFurniture === false) t.occupant = p.id;
     } else if (t.type === 'banana') {
       const dir = p.input.mx || p.input.my ? Math.atan2(p.input.my, p.input.mx) : p.dir;
       p.state = 'slide';
@@ -736,6 +780,20 @@ export class Room {
       p.slowUntil = Math.max(p.slowUntil, p.wetUntil);
     } else if (t.type === 'stink') {
       p.stinkUntil = g + TRAP.stink.stinkMs;
+    } else if (t.type === 'honeybucket') {
+      p.state = 'honeybucket';
+      p.stateUntil = g + TRAP.honeybucket.holdMs;
+      p.stickyUntil = g + TRAP.honeybucket.stickyMs;
+      p.slowUntil = Math.max(p.slowUntil, p.stickyUntil);
+    } else if (t.type === 'soap') {
+      // No cutscene yet: the slide plays out live, and the crash into the wall gets one.
+      const dir = p.input.mx || p.input.my ? Math.atan2(p.input.my, p.input.mx) : p.dir;
+      p.state = 'skate';
+      p.skate = { x: Math.cos(dir), y: Math.sin(dir), owner: t.owner };
+      p.stateUntil = g + TRAP.soap.maxSlideMs;
+      this.say(p, 'skate');
+      this.event({ kind: 'skate', id: p.id });
+      return;
     } else if (t.type === 'tickler') {
       p.state = 'tickler';
       p.stateUntil = g + TRAP.tickler.holdMs;
@@ -749,7 +807,7 @@ export class Room {
       p.stateUntil = g + TRAP[t.type].holdMs;
     }
     p.hp -= TRAP[t.type].damage;
-    this.capture(t.type, p, owner, CUTSCENE_MS, { furniture: fromFurniture });
+    this.capture(t.type, p, owner, CUTSCENE_MS, { furniture: fromFurniture === true, door: fromFurniture === 'door' });
     if (p.hp <= 0) this.knockOut(p, owner);
   }
 
@@ -1021,6 +1079,7 @@ export class Room {
       conf: g < p.confusedUntil,
       wet: g < p.wetUntil,
       stink: g < p.stinkUntil,
+      sticky: g < p.stickyUntil,
       hop: p.state === 'spring' ? Math.min(1, (g - p.flight.t0) / TRAP.spring.flightMs) : 0,
       keys: p.keys,
       conn: p.connected,
@@ -1043,6 +1102,7 @@ export class Room {
         ...base,
         traps: this.viewFor(p),
         furniture: this.furnitureFor(p),
+        doorRigs: [...this.doors.values()].filter((d) => d.rig && (d.rig.owner === p.id || !p.alive)).map((d) => [d.x, d.y, d.rig.type]),
         inv: p.inv,
         sel: p.sel,
         ev: events.filter((e) => !e.private || e.private === p.id),

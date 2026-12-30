@@ -200,6 +200,54 @@ test('the new traps: spring, pie, potion, bucket, tickler, stink and bubble', ()
   assert.equal(v.state, 'free');
 });
 
+test('a trap over a door falls on whoever walks through, jumping or not', () => {
+  const { room, ids, toHunt, advance, p, sent } = setup(2);
+  toHunt();
+  const [owner, v] = [p(0), p(1)];
+  const door = [...room.doors.values()][0];
+  owner.x = door.x + 0.5;
+  owner.y = door.y + 0.5;
+  owner.inv = [{ type: 'honeybucket', uses: 1 }];
+  room.handle(ids[0], { t: 'input', mx: 0, my: 0, a: 1, b: 0 });
+  advance(50);
+  assert.deepEqual(door.rig, { type: 'honeybucket', owner: owner.id });
+  owner.x = owner.y = 1.5;
+
+  v.immuneUntil = Infinity;
+  v.x = door.x + 0.5;
+  v.y = door.y + 0.5;
+  v.jumpUntil = room.g + 10_000;
+  advance(50);
+  assert.equal(v.state, 'honeybucket');
+  assert.ok(v.stickyUntil > room.g);
+  assert.equal(door.rig, null);
+  const scene = sent
+    .filter((x) => x.msg.t === 'state')
+    .flatMap((x) => x.msg.ev)
+    .find((e) => e.kind === 'cutscene' && e.scene === 'honeybucket');
+  assert.match(scene.caption, /^Сюрприз над дверью!/);
+});
+
+test('a slippery floor slides the bear until it smacks into a wall', () => {
+  const { room, ids, toHunt, advance, p, sent } = setup(2);
+  toHunt();
+  const v = p(1);
+  v.immuneUntil = Infinity;
+  room.handle(ids[1], { t: 'input', mx: -1, my: 0, a: 0, b: 0 });
+  room.traps.set('soap', { id: 'soap', type: 'soap', x: v.x, y: v.y, owner: p(0).id, group: 's', occupant: null });
+  advance(50);
+  assert.equal(v.state, 'skate');
+  assert.equal(room.cutscene, null);
+  advance(TRAP.soap.maxSlideMs);
+  assert.equal(v.state, 'stun');
+  assert.equal(v.hp, PLAYER.maxHp - TRAP.soap.damage);
+  const scenes = sent
+    .filter((x) => x.msg.t === 'state' && x.id === ids[0])
+    .flatMap((x) => x.msg.ev)
+    .filter((e) => e.kind === 'cutscene' && e.scene === 'soap');
+  assert.equal(scenes.length, 1);
+});
+
 test('a counter defuses its trap and is used up', () => {
   const { room, toHunt, advance, p, skipCutscenes } = setup(2);
   toHunt();

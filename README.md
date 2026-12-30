@@ -16,6 +16,10 @@ same rooms, the same furniture and the same contents, so no spawn has an advanta
 storeroom) joined by doorways, generated anew each round. Most items hide in the furniture: wardrobes,
 fridges, beds, bookcases, paintings, coat racks, chests, haystacks and beehives.
 
+**Doors.** Every doorway has a door that stays shut until a bear walks through and slams behind it,
+and a closed door hides whoever is behind it. A trap rigged in a doorway falls on whoever opens the door
+next, and a jump does not help.
+
 **Searching and rigging.** 🔍 searches the piece you stand next to, and each piece is rummaged its own
 way. A with a trap selected hides the trap inside instead, so whoever opens it next gets the surprise.
 A piece can hold items, a trap, both, or nothing at all.
@@ -47,6 +51,8 @@ a flurry, and A A B a spinning kick.
 | Щекоталка      | Laughs for 3 s and drops an item                                | —                            |
 | Вонючка        | Visible to everyone, through walls and on the minimap, for 12 s | Духи                         |
 | Мыльный пузырь | Floats in a bubble for 3 s                                      | —                            |
+| Ведро мёда     | Hung over a door: golden, sticky and slowed                     | Зонтик                       |
+| Скользкий пол  | Slides until it smacks into a wall                              | Кеды                         |
 | Листья         | Three fake patches with no trap                                 | —                            |
 
 The world freezes for everyone while a capture cutscene plays, so watching never costs anyone time.

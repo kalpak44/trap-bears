@@ -63,6 +63,9 @@ export const TRAP = {
   tickler: { damage: 0, holdMs: 3_000 },
   stink: { damage: 0, stinkMs: 12_000 },
   bubble: { damage: 0, holdMs: 3_000 },
+  honeybucket: { damage: 0, holdMs: 3_000, stickyMs: 6_000 },
+  // Slides at this multiple of running speed until it hits a wall, or gives up.
+  soap: { damage: 8, slideSpeed: 2.4, maxSlideMs: 3_000, stunMs: 1_600 },
   // Eliminates outright; a helmet is destroyed instead and the bear lands back at spawn.
   vacuum: { damage: 0 },
 };

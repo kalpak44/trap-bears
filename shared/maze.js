@@ -183,7 +183,19 @@ export function generateMaze(seed, q = QUADRANT) {
   const respawnSpots = rooms.filter((r) => r.rx === ROOMS - 1 || r.ry === ROOMS - 1).map((r) => ({ x: r.x0 + 1, y: r.y0 + 1 }));
   const huntSpots = rng.shuffle(centres);
 
-  return { seed, q, size, tiles, gates, centerGates, exit, spawns, rooms, furnitureSpots, huntSpots, respawnSpots };
+  // Every doorway between two rooms gets a door; `across` says which way the wall runs.
+  const doors = [];
+  for (let y = 1; y < q - 1; y++) {
+    for (let x = 1; x < q - 1; x++) {
+      if (grid[y][x] !== TILE.FLOOR || (x % STEP !== 0 && y % STEP !== 0)) continue;
+      for (let zone = 0; zone < 4; zone++) {
+        const m = mirror(x, y, zone, size);
+        doors.push({ x: m.x, y: m.y, across: x % STEP === 0 ? 'y' : 'x' });
+      }
+    }
+  }
+
+  return { seed, q, size, tiles, gates, centerGates, exit, spawns, rooms, furnitureSpots, huntSpots, respawnSpots, doors };
 }
 
 // Which room of which zone a point is in, for the room-name label on the client.

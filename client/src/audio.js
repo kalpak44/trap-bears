@@ -193,6 +193,22 @@ const SFX = {
     noise(c, o, { dur: 0.8, freq: 800, sweep: 3000, vol: 0.25 });
     tone(c, o, { type: 'triangle', from: 880, dur: 0.1, vol: 0.15, delay: 0.85 });
   },
+  creak: (c, o) => tone(c, o, { type: 'sawtooth', from: 180, to: 320, dur: 0.35, vol: 0.06 }),
+  slam: (c, o) => {
+    noise(c, o, { dur: 0.15, freq: 250, vol: 0.5, q: 0.7 });
+    tone(c, o, { type: 'sine', from: 110, to: 60, dur: 0.18, vol: 0.3 });
+  },
+  // Comedy stings after a caught prank: a drum rimshot, or a sad trombone.
+  rimshot: (c, o) => {
+    tone(c, o, { type: 'sine', from: 180, to: 90, dur: 0.12, vol: 0.4 });
+    tone(c, o, { type: 'sine', from: 160, to: 80, dur: 0.12, vol: 0.4, delay: 0.16 });
+    noise(c, o, { dur: 0.5, freq: 7000, vol: 0.18, q: 0.5, delay: 0.34 });
+  },
+  wahwah: (c, o) => {
+    [392, 370, 349, 330].forEach((f, i) =>
+      tone(c, o, { type: 'sawtooth', from: f, to: i === 3 ? f * 0.92 : f, dur: i === 3 ? 0.8 : 0.32, vol: 0.12, delay: i * 0.36 }),
+    );
+  },
   splash: (c, o) => {
     noise(c, o, { dur: 0.6, freq: 1200, sweep: 300, vol: 0.5, q: 0.6 });
     tone(c, o, { type: 'sine', from: 500, to: 150, dur: 0.3, vol: 0.2 });

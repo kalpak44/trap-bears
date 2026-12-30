@@ -360,7 +360,27 @@ function perfume() {
   return g;
 }
 
+function honeyBucketModel() {
+  const g = bucketModel();
+  g.children[0].material = mat('#c98a2a');
+  g.children[1].material = mat('#f2a516', { emissive: '#553300' });
+  return g;
+}
+
+function soapModel() {
+  const g = new THREE.Group();
+  mesh(B(0.26, 0.1, 0.16), '#bfe6ff', 0, 0, 0, g, { emissive: '#224466' });
+  for (let i = 0; i < 3; i++)
+    mesh(new THREE.SphereGeometry(0.04 + i * 0.01, 6, 4), '#ffffff', -0.08 + i * 0.08, 0.1 + i * 0.03, 0, g, {
+      transparent: true,
+      opacity: 0.8,
+    });
+  return g;
+}
+
 const ITEM_BUILDERS = {
+  honeybucket: honeyBucketModel,
+  soap: soapModel,
   spring: springModel,
   pie: pieModel,
   potion: potionModel,
@@ -438,6 +458,8 @@ export function buildTrap(t, zoneColor) {
     case 'tickler':
     case 'stink':
     case 'bubble':
+    case 'honeybucket':
+    case 'soap':
       model = ITEM_BUILDERS[t.type]();
       model.position.y = 0.12;
       break;
@@ -626,6 +648,42 @@ export function buildDecor(kind) {
     mesh(B(0.36, 0.36, 0.36), '#b88a4a', 0, 0.18, 0, g);
     mesh(B(0.3, 0.3, 0.3), '#a07a3c', 0.36, 0.15, 0.06, g);
     mesh(B(0.26, 0.26, 0.26), '#c89a5a', 0.1, 0.49, 0.02, g);
+  }
+  return g;
+}
+
+// A cartoon X-ray: the bones that flash through a zapped bear, in the bear's head units.
+export function skeleton() {
+  const g = new THREE.Group();
+  const bone = (w, h, d, x, y, z) => mesh(B(w, h, d), '#f4f8ff', x, y, z, g, { emissive: '#8899aa' });
+  bone(0.7, 0.6, 0.6, 0, 1.62, 0);
+  for (const s of [-1, 1]) bone(0.16, 0.16, 0.05, s * 0.2, 1.68, 0.31);
+  bone(0.12, 0.8, 0.12, 0, 0.8, 0);
+  for (let i = 0; i < 4; i++) bone(0.6, 0.06, 0.4, 0, 0.6 + i * 0.15, 0);
+  for (const s of [-1, 1]) {
+    bone(0.08, 0.55, 0.08, s * 0.5, 0.82, 0);
+    bone(0.1, 0.4, 0.1, s * 0.2, 0.18, 0);
+  }
+  return g;
+}
+
+// A mole that pops up beside a pit to laugh at whoever fell in.
+export function mole() {
+  const g = new THREE.Group();
+  mesh(new THREE.SphereGeometry(0.18, 10, 8), '#6b4a3a', 0, 0, 0, g);
+  mesh(new THREE.SphereGeometry(0.05, 6, 4), '#ff8fb7', 0, 0.02, 0.17, g);
+  for (const s of [-1, 1]) mesh(B(0.04, 0.05, 0.02), '#111111', s * 0.07, 0.08, 0.15, g);
+  for (const s of [-1, 1]) mesh(B(0.08, 0.04, 0.1), '#f4c2a0', s * 0.14, -0.08, 0.1, g);
+  return g;
+}
+
+export function flies() {
+  const g = new THREE.Group();
+  for (let i = 0; i < 4; i++) {
+    const f = new THREE.Group();
+    mesh(B(0.05, 0.04, 0.05), '#111111', 0, 0, 0, f);
+    mesh(B(0.07, 0.01, 0.03), '#ffffff', 0, 0.025, 0, f, { transparent: true, opacity: 0.7 });
+    g.add(f);
   }
   return g;
 }
