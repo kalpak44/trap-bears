@@ -108,15 +108,14 @@ function placeFurniture(grid, rooms, rng) {
         }
       }
     }
-    // One hideout per room; the hallway's piece and every second piece only furnish.
     const kinds = THEMES[r.theme].furniture;
-    kinds.forEach((kind, i) => {
+    for (const kind of kinds) {
       const free = rng.shuffle(edge).find((e) => !used.has(`${e.x},${e.y}`));
-      if (!free) return;
+      if (!free) continue;
       used.add(`${free.x},${free.y}`);
-      const searchable = i === 0 && r.theme !== 'hall';
+      const searchable = r.theme !== 'hall';
       spots.push({ x: free.x, y: free.y, kind, wall: free.wall, room: `${r.rx},${r.ry}`, searchable });
-    });
+    }
   }
   return spots;
 }

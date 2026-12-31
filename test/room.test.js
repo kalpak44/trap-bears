@@ -11,8 +11,8 @@ import {
   FURNITURE_RULES,
   DOOR_CUTSCENE_MS,
   FIGHT,
+  HONEY_TRAP,
   PLAYER,
-  PICKUP,
   DISCONNECT_GRACE_MS,
 } from '../shared/constants.js';
 import { sanitizeLook, randomLook, defaultLook } from '../shared/looks.js';
@@ -60,21 +60,187 @@ test('the game needs two ready bears and starts after a countdown', () => {
   assert.equal(room.join('token-new-xxxxx', 'Nope').error, 'Игра уже идёт');
 });
 
-test('a round has one key per house and no other loot, even after the old respawn interval', () => {
+test('a round hides one key per house, two pairs of glasses and four honey buckets', () => {
   const { room, start, advance, p } = setup(2);
   start();
   assert.deepEqual([p(0).slot, p(1).slot], [0, 3]);
-  advance(PICKUP.respawnMs + 50);
+  advance(31_000);
+  const keySlots = new Set();
   for (const zone of [0, 1, 2, 3]) {
     const pieces = [...room.furniture.values()].filter((f) => f.zone === zone);
     assert.deepEqual(
-      pieces.flatMap((f) => f.items),
+      pieces.flatMap((f) => f.items.filter((item) => item.type === 'key')),
       [{ type: 'key' }],
     );
-    assert.ok(pieces.every((f) => !f.rig));
+    assert.ok(pieces.every((f) => !f.rig && f.items.length <= 1));
+    keySlots.add(pieces.findIndex((f) => f.items.some((item) => item.type === 'key')));
   }
+  assert.equal(keySlots.size, KEYS_NEEDED);
+  const loot = [...room.furniture.values()].flatMap((f) => f.items.map((item) => item.type));
+  assert.deepEqual(loot.filter((type) => type !== 'key').sort(), [
+    'hintGlasses',
+    'hintGlasses',
+    'honeyBonus',
+    'honeyBonus',
+    'honeyBonus',
+    'honeyBonus',
+  ]);
   assert.equal(room.items.size, 0);
   assert.ok(room.furnitureFor(p(0)).every((entry) => !entry[4]));
+});
+
+test('each pair of glasses immediately reveals one key for the finder and leaves the bag empty', () => {
+  const { room, ids, start, advance, sent, p } = setup(2);
+  const stateFor = (id) => sent.findLast((frame) => frame.id === id && frame.msg.t === 'state').msg;
+  const bear = p(0);
+  const search = (piece, press) => {
+    bear.x = piece.x;
+    bear.y = piece.y;
+    room.handle(bear.id, { t: 'input', mx: 0, my: 0, b: press });
+    advance(FURNITURE_RULES.searchMs + 100);
+  };
+  start();
+  assert.equal(stateFor(bear.id).keyHints, undefined);
+
+  const [first, second] = [...room.furniture.values()].filter((f) => f.items.some((item) => item.type === 'hintGlasses'));
+  search(first, 1);
+  assert.deepEqual(first.items, []);
+  assert.equal(room.cutscene.kind, 'glassesFound');
+  assert.equal(room.cutscene.victim, bear.id);
+  assert.deepEqual(bear.inv, []);
+  assert.equal(stateFor(bear.id).keyHints.length, 1);
+  assert.equal(stateFor(ids[1]).keyHints, undefined);
+  const [[x, y]] = stateFor(bear.id).keyHints;
+  const target = [...room.furniture.values()].find((piece) => piece.x === x && piece.y === y);
+  assert.deepEqual(target.items, [{ type: 'key' }]);
+  advance(room.cutscene.ms + 100);
+
+  search(second, 2);
+  assert.equal(stateFor(bear.id).keyHints.length, 2);
+  assert.notDeepEqual(stateFor(bear.id).keyHints[0], stateFor(bear.id).keyHints[1]);
+  advance(room.cutscene.ms + 100);
+  search(target, 3);
+  assert.equal(bear.keys, 1);
+  assert.equal(stateFor(bear.id).keyHints.length, 1);
+  assert.notDeepEqual(stateFor(bear.id).keyHints[0], [x, y]);
+
+  room.finish(bear, 'exit');
+  room.handle(bear.id, { t: 'again' });
+  start();
+  assert.equal(stateFor(bear.id).keyHints, undefined);
+});
+
+test('a honey bucket goes into the bag and A spends it in a private pour cutscene', () => {
+  const { room, start, advance, p, sent } = setup(2);
+  start();
+  const bear = p(0);
+  const bucket = [...room.furniture.values()].find((piece) => piece.items.some((item) => item.type === 'honeyBonus'));
+  bear.x = bucket.x;
+  bear.y = bucket.y;
+  room.handle(bear.id, { t: 'input', b: 1 });
+  advance(FURNITURE_RULES.searchMs + 100);
+  assert.deepEqual(bucket.items, []);
+  assert.deepEqual(bear.inv, [{ type: 'honeyBonus', uses: 1 }]);
+  assert.equal(room.cutscene.kind, 'honeyFound');
+  assert.equal(room.cutscene.victim, bear.id);
+  advance(room.cutscene.ms + 100);
+  room.handle(bear.id, { t: 'input', a: 1 });
+  advance(50);
+  assert.equal(bear.inv.length, 0);
+  assert.equal(bear.state, 'pourHoney');
+  assert.equal(room.cutscene, null);
+  const frames = sent.filter(({ msg }) => msg.t === 'state');
+  const viewers = frames.filter(({ msg }) => msg.ev.some((e) => e.scene === 'honeyPour')).map(({ id }) => id);
+  assert.deepEqual(viewers, [bear.id]);
+  assert.deepEqual(frames.at(-1).msg.honeyPuddles, []);
+  advance(HONEY_TRAP.pourMs);
+  assert.equal(sent.at(-1).msg.honeyPuddles.length, 1);
+});
+
+test('stepping into honey uses up the trap, shows everyone the reaction and slows the bear for 30 seconds', () => {
+  const { room, start, advance, p, sent } = setup(2);
+  start();
+  const [owner, victim] = [p(0), p(1)];
+  owner.inv = [{ type: 'honeyBonus', uses: 1 }];
+  room.handle(owner.id, { t: 'input', a: 1 });
+  advance(HONEY_TRAP.pourMs + 50);
+  const [puddle] = room.honeyPuddles.values();
+  assert.ok(puddle);
+  const pos = { x: victim.x, y: victim.y };
+  owner.x = pos.x;
+  owner.y = pos.y;
+  victim.x = puddle.x;
+  victim.y = puddle.y;
+  advance(50);
+  assert.equal(room.honeyPuddles.size, 0);
+  assert.equal(room.cutscene.kind, 'honeyStepped');
+  assert.equal(room.cutscene.victim, victim.id);
+  const audience = sent.filter(({ msg }) => msg.t === 'state' && msg.ev.some((e) => e.scene === 'honeyStepped')).map(({ id }) => id);
+  assert.deepEqual(audience, [owner.id, victim.id]);
+  assert.equal(owner.stickyUntil, 0);
+  assert.equal(victim.stickyUntil - room.g, 30_000);
+  assert.equal(victim.slowUntil, victim.stickyUntil);
+
+  advance(room.cutscene.ms + 50);
+  victim.x = 2.3;
+  victim.y = 1.5;
+  room.handle(victim.id, { t: 'input', mx: -1, my: 0 });
+  advance(50);
+  assert.ok(Math.abs(2.3 - victim.x - PLAYER.speed * TRAP.magnet.slowFactor * 0.05) < 0.001);
+  room.handle(victim.id, { t: 'input', mx: 0, my: 0 });
+  advance(victim.stickyUntil - room.g - 50);
+  assert.equal(sent.findLast(({ id, msg }) => id === victim.id && msg.t === 'state').msg.players[1].sticky, true);
+  advance(50);
+  const dry = sent.findLast(({ id, msg }) => id === victim.id && msg.t === 'state').msg.players[1];
+  assert.equal(dry.sticky, false);
+  assert.equal(dry.slow, false);
+});
+
+test('a bear beside a wall can leave its own honey puddle, then trigger it by stepping back into it', () => {
+  const { room, start, advance, p } = setup(2);
+  start();
+  const bear = p(0);
+  bear.x = 1 + PLAYER.radius + 0.01;
+  bear.dir = Math.PI;
+  bear.inv = [{ type: 'honeyBonus', uses: 1 }];
+  room.handle(bear.id, { t: 'input', a: 1 });
+  advance(HONEY_TRAP.pourMs + 100);
+  assert.equal(room.cutscene, null);
+  assert.equal(room.honeyPuddles.size, 1);
+  assert.equal(bear.stickyUntil, 0);
+
+  room.handle(bear.id, { t: 'input', mx: 1, my: 0 });
+  advance(200);
+  assert.equal(room.honeyPuddles.size, 1);
+  room.handle(bear.id, { t: 'input', mx: -1, my: 0 });
+  advance(150);
+  assert.equal(room.honeyPuddles.size, 0);
+  assert.equal(room.cutscene.victim, bear.id);
+  assert.equal(bear.stickyUntil - room.g, HONEY_TRAP.slowMs);
+});
+
+test('finding glasses after all four keys are held plays the empty map cutscene without granting a hint', () => {
+  const { room, start, advance, p } = setup(2);
+  start();
+  const bear = p(0);
+  const search = (piece, press) => {
+    bear.x = piece.x;
+    bear.y = piece.y;
+    room.handle(bear.id, { t: 'input', mx: 0, my: 0, b: press });
+    advance(FURNITURE_RULES.searchMs + 100);
+  };
+  const pieces = [...room.furniture.values()];
+  const keys = pieces.filter((piece) => piece.items.some((item) => item.type === 'key'));
+  keys.forEach((piece, index) => search(piece, index + 1));
+  assert.equal(bear.keys, KEYS_NEEDED);
+  advance(DOOR_CUTSCENE_MS + 100);
+
+  const glasses = pieces.find((piece) => piece.items.some((item) => item.type === 'hintGlasses'));
+  search(glasses, KEYS_NEEDED + 1);
+  assert.deepEqual(glasses.items, []);
+  assert.equal(room.cutscene.kind, 'glassesEmpty');
+  assert.equal(room.cutscene.victim, bear.id);
+  assert.deepEqual(bear.hintTargets, []);
 });
 
 test('one player can start in dev mode and the virtual bear moves and attacks in a duel', () => {
@@ -95,7 +261,7 @@ test('one player can start in dev mode and the virtual bear moves and attacks in
   advance(150);
   assert.ok(fight.f[bot.id].x < startX);
   advance(1500);
-  assert.ok(human.hp < PLAYER.maxHp);
+  assert.ok(fight.f[bot.id].score > 0);
 
   room.finish(human, 'exit');
   room.handle(ids[0], { t: 'again' });
@@ -146,6 +312,27 @@ test('searching furniture takes a key and leaves the hideout open', () => {
   assert.equal(bear.keys, 1);
   assert.deepEqual(piece.items, []);
   assert.equal(room.furnitureFor(bear).find((f) => f[0] === piece.id)[4], true);
+});
+
+test('paintings, fridges and cupboards can hide keys and can be searched with B', () => {
+  const { room, ids, start, advance, p } = setup(2);
+  start();
+  const spots = room.maze.furnitureSpots;
+  const bear = p(0);
+  for (const [press, kind] of ['painting', 'fridge', 'cupboard'].entries()) {
+    const index = spots.findIndex((spot) => spot.kind === kind);
+    assert.ok(index >= 0);
+    room.rand = () => (index + 0.5) / spots.length;
+    room.placeFurniture();
+
+    const piece = furnitureOf(room, 0, (f) => f.kind === kind && f.items.some((i) => i.type === 'key'));
+    bear.x = piece.x;
+    bear.y = piece.y;
+    room.handle(ids[0], { t: 'input', mx: 0, my: 0, b: press + 1 });
+    advance(FURNITURE_RULES.searchMs + 100);
+    assert.equal(bear.keys, press + 1);
+    assert.equal(piece.searched, true);
+  }
 });
 
 test('traps go only into hideouts, and whoever opens one next gets the surprise', () => {
@@ -250,7 +437,6 @@ test('a slippery floor slides the bear until it smacks into a wall', () => {
   assert.equal(room.cutscene, null);
   advance(TRAP.soap.maxSlideMs);
   assert.equal(v.state, 'stun');
-  assert.equal(v.hp, PLAYER.maxHp - TRAP.soap.damage);
   const scenes = sent
     .filter((x) => x.msg.t === 'state' && x.id === ids[0])
     .flatMap((x) => x.msg.ev)
@@ -267,7 +453,6 @@ test('a counter defuses its trap and is used up', () => {
   room.applyTrap(v, { type: 'swatter', x: v.x, y: v.y, owner: p(0).id });
   advance(50);
   assert.equal(v.state, 'free');
-  assert.equal(v.hp, PLAYER.maxHp);
   assert.equal(v.inv.length, 0);
   assert.equal(room.cutscene.kind, 'saved');
   assert.match(room.cutscene.caption, /☂️/);
@@ -277,7 +462,7 @@ test('a counter defuses its trap and is used up', () => {
   assert.equal(v.state, 'swatter');
 });
 
-test('keys are picked up, dropped on a knockout and stolen in a fight', () => {
+test('keys can be picked up and transferred or dropped in a trap knockout', () => {
   const { room, toHunt, advance, p, skipCutscenes } = setup(2);
   toHunt();
   const [a, b] = [p(0), p(1)];
@@ -298,7 +483,6 @@ test('keys are picked up, dropped on a knockout and stolen in a fight', () => {
   skipCutscenes();
   advance(KO.dizzyMs);
   assert.equal(a.state, 'free');
-  assert.equal(a.hp, PLAYER.maxHp);
 
   // A knockout by a trap with nobody behind it drops the keys on the floor.
   a.keys = 1;
@@ -306,14 +490,6 @@ test('keys are picked up, dropped on a knockout and stolen in a fight', () => {
   assert.equal([...room.items.values()].filter((i) => i.type === 'key').length, 1);
   skipCutscenes();
   advance(KO.dizzyMs);
-
-  b.keys = 0;
-  const fight = { id: 'f', a: b.id, b: p(0).id };
-  a.keys = 2;
-  room.fights.set('f', fight);
-  room.endFight(fight, a);
-  assert.equal(b.keys, 1);
-  assert.equal(a.keys, 1);
 });
 
 test('a ladder shortens the pit and is used up', () => {
@@ -351,7 +527,6 @@ test('banana, magnet, honey, swatter and net each do their own thing', () => {
   advance(TRAP.honey.holdMs + 100);
   place('swatter');
   assert.equal(v.state, 'swatter');
-  assert.equal(v.hp, PLAYER.maxHp - TRAP.swatter.damage);
   skipCutscenes();
   advance(TRAP.swatter.holdMs + 100);
   place('net');
@@ -415,7 +590,7 @@ test('bears that meet fight a side-view duel: punches, crouches, blocks and kick
 
   room.handle(ids[0], { t: 'input', mx: 0, my: 0, a: 1, b: 0 });
   advance(400);
-  assert.equal(b.hp, PLAYER.maxHp - FIGHT.moves.punch.damage);
+  assert.equal(fa.score, 1);
 
   // A crouching bear ducks under the punch.
   advance(600);
@@ -423,36 +598,34 @@ test('bears that meet fight a side-view duel: punches, crouches, blocks and kick
   room.handle(ids[1], { t: 'input', mx: 0, my: 1, a: 0, b: 0 });
   room.handle(ids[0], { t: 'input', mx: 0, my: 0, a: 2, b: 0 });
   advance(400);
-  assert.equal(b.hp, PLAYER.maxHp - FIGHT.moves.punch.damage);
+  assert.equal(fa.score, 1);
 
   // A blocking bear takes nothing and pushes the attacker into a short stun.
   fa.x = fb.x - 0.8;
   room.handle(ids[1], { t: 'input', mx: 0, my: 0, a: 0, b: 0, gd: true });
   room.handle(ids[0], { t: 'input', mx: 0, my: 0, a: 2, b: 1 });
   advance(500);
-  assert.equal(b.hp, PLAYER.maxHp - FIGHT.moves.punch.damage);
+  assert.equal(fa.score, 1);
   const evs = sent.filter((x) => x.msg.t === 'state').flatMap((x) => x.msg.ev);
   assert.ok(evs.some((e) => e.kind === 'blocked'));
 
-  // A kick in the air is a flying kick, and a club adds to it.
+  // A kick in the air is a flying kick.
   advance(600);
   room.handle(ids[1], { t: 'input', mx: 0, my: 0, a: 0, b: 0, gd: false });
   fa.x = fb.x - 0.9;
-  a.inv = [{ type: 'club', uses: 1 }];
   room.handle(ids[0], { t: 'input', mx: 0, my: -1, a: 2, b: 1 });
   advance(100);
   room.handle(ids[0], { t: 'input', mx: 0, my: 0, a: 2, b: 2 });
   advance(500);
-  assert.equal(b.hp, PLAYER.maxHp - FIGHT.moves.punch.damage - FIGHT.moves.airkick.damage - FIGHT.clubBonus);
-  assert.equal(a.inv.length, 0);
+  assert.equal(fa.score, 2);
 
   const view = sent.filter((x) => x.msg.t === 'state').at(-1).msg.fights[0];
   assert.equal(view.s[a.id].face, 1);
 
-  // On time, the bear with less health loses and is left dizzy.
+  // At the time limit, the lower score loses.
   fight.endsAt = room.g + 50;
   advance(100);
-  assert.equal(b.state, 'stun');
+  assert.equal(b.state, 'frozen');
   assert.equal(room.fights.size, 0);
   const ended = sent
     .filter((x) => x.msg.t === 'state')
@@ -462,24 +635,39 @@ test('bears that meet fight a side-view duel: punches, crouches, blocks and kick
   assert.ok(a.immuneUntil > room.g);
 });
 
-test('a knockout in a fight takes the keys but never ends the game', () => {
-  const { room, ids, toHunt, advance, p, skipCutscenes } = setup(2);
+test('winning a duel freezes only the loser for 30 seconds with their keys and bag intact', () => {
+  const { room, ids, toHunt, advance, p, sent } = setup(2);
   toHunt();
-  const a = p(0);
-  const b = p(1);
-  b.hp = 3;
+  const [a, b] = [p(0), p(1)];
   b.keys = 2;
+  b.inv = [{ type: 'honeyBonus', uses: 1 }];
   b.x = a.x + 0.3;
   b.y = a.y;
   advance(50);
-  const fight = [...room.fights.values()][0];
+  const [fight] = room.fights.values();
+  fight.f[a.id].score = FIGHT.pointsToWin - 1;
   fight.f[a.id].x = fight.f[b.id].x - 0.8;
   room.handle(ids[0], { t: 'input', mx: 0, my: 0, a: 1, b: 0 });
-  advance(400);
-  assert.equal(b.state, 'ko');
-  assert.equal(a.keys, 2);
-  skipCutscenes();
+  for (let i = 0; i < 10 && b.state === 'fight'; i++) advance(50);
+  assert.equal(b.state, 'frozen');
+  assert.equal(a.state, 'free');
+  assert.equal(b.stateUntil - room.g, 30_000);
+  assert.equal(b.keys, 2);
+  assert.deepEqual(b.inv, [{ type: 'honeyBonus', uses: 1 }]);
+  assert.equal(a.keys, 0);
+  const snapshot = sent.findLast((frame) => frame.id === b.id && frame.msg.t === 'state').msg;
+  assert.equal(snapshot.players.find((player) => player.id === a.id).left, 0);
+  assert.equal(snapshot.players.find((player) => player.id === b.id).left, 30_000);
+
+  const frozenAt = { x: b.x, y: b.y };
+  room.handle(ids[1], { t: 'input', mx: -1, my: 0 });
+  advance(29_950);
+  assert.equal(b.state, 'frozen');
+  assert.deepEqual({ x: b.x, y: b.y }, frozenAt);
+  advance(50);
+  assert.equal(b.state, 'free');
   assert.equal(room.phase, PHASE.HUNT);
+  assert.equal(room.fights.size, 0);
 });
 
 test('the fourth key opens the exit, and its holder wins by reaching it', () => {

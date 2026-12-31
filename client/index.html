@@ -48,11 +48,18 @@
       <div class="card rules-card">
         <h2>Как играть</h2>
         <p>
-          В каждом доме спрятан один ключ 🔑. Подойди к мебели и нажми <b>B</b>, чтобы её обыскать. Собери все четыре ключа и доберись до
-          выхода в центре.
+          В каждом доме один ключ в случайном тайнике 🔑. Нажми <b>B</b> рядом с картиной, холодильником или другой мебелью, чтобы обыскать
+          тайник. Собери все четыре ключа и доберись до выхода в центре. Каждая из двух пар очков сразу отмечает один ключ на мини-карте.
         </p>
-        <p>Победа в драке по очкам приносит один ключ соперника. При нокауте победитель забирает все его ключи.</p>
-        <p>Комбо в драке: ↓+A апперкот, A в прыжке — плюх, B на бегу — таран, A A A — лапки-тарахтелки, A A B — медвежий вихрь.</p>
+        <p>
+          Четыре ведра мёда спрятаны по всей карте. Найди ведро и нажми <b>A</b>, чтобы вылить мёд на пол. Любой, кто наступит в лужу, будет
+          ходить медленнее 30 секунд и оставлять липкие следы.
+        </p>
+        <p>Побеждает тот, кто первым набрал 5 очков или ведёт по очкам к концу поединка. Проигравший замирает на 30 секунд.</p>
+        <p>
+          В драке нажми B с движением к сопернику для тарана, а с движением от него для отскока. ↓+A — апперкот, A в прыжке — плюх, A A A —
+          лапки-тарахтелки, A A B — медвежий вихрь.
+        </p>
         <button class="btn btn-yellow close-modal">Понятно!</button>
       </div>
     </section>
@@ -84,9 +91,8 @@
     <!-- In-game HUD -->
     <section id="hud" class="hidden">
       <div class="hud-top">
-        <div class="hp">
-          <span class="heart">❤</span>
-          <div class="hp-bar"><div id="hp-fill"></div></div>
+        <div id="inventory" class="inventory" aria-label="Инвентарь">
+          <div id="honey-slot" class="slot hidden" aria-label="Вёдра мёда"><span aria-hidden="true">🍯</span><b id="honey-count"></b></div>
         </div>
         <div class="phase">
           <span id="phase-name"></span>
@@ -97,7 +103,7 @@
           <button id="mute" class="btn-round btn-small-round" aria-label="Звук">🔊</button>
         </div>
       </div>
-      <canvas id="minimap" class="minimap"></canvas>
+      <canvas id="minimap" class="minimap" aria-label="Мини-карта"></canvas>
       <div id="kit" class="kit"></div>
       <div id="room-label" class="room-label"></div>
       <button id="pip" class="pip hidden" aria-label="Соперник"><b></b></button>
@@ -106,7 +112,7 @@
       <div class="buttons">
         <button id="btn-guard" class="pad pad-guard"><span>🛡</span><small>блок</small></button>
         <button id="btn-b" class="pad pad-b"><span>B</span><small id="b-label">обыскать</small></button>
-        <button id="btn-a" class="pad pad-a"><span>A</span><small id="a-label">помахать</small></button>
+        <button id="btn-a" class="pad pad-a" disabled><span>A</span><small id="a-label">поставить ловушку</small></button>
       </div>
       <div id="toast" class="toast"></div>
       <div id="spectate" class="spectate hidden">Ты наблюдаешь 👻</div>
@@ -124,18 +130,18 @@
       <div class="fight-top">
         <div class="fighter left">
           <b id="f-name-a"></b>
-          <div class="fbar"><div id="f-hp-a"></div></div>
+          <b id="f-score-a" class="f-score"></b>
         </div>
-        <div id="f-timer" class="f-timer">9</div>
+        <div id="f-timer" class="f-timer"></div>
         <div class="fighter right">
           <b id="f-name-b"></b>
-          <div class="fbar"><div id="f-hp-b"></div></div>
+          <b id="f-score-b" class="f-score"></b>
         </div>
       </div>
       <div id="f-banner" class="f-banner">БОЙ!</div>
       <div id="f-pops"></div>
       <div id="f-flash" class="f-flash"></div>
-      <div class="f-hint">↓+A апперкот · прыжок+A плюх · бег+B таран · A A B вихрь</div>
+      <div class="f-hint">↓+A апперкот · прыжок+A плюх · вперёд+B таран · назад+B отскок · A A B вихрь</div>
     </section>
 
     <!-- Game over -->

@@ -55,11 +55,13 @@ export class Audio {
     this.track = a;
   }
 
-  voice(text) {
+  voice(text, rate = 1) {
     const file = this.voices[text];
     if (!file || this.muted) return false;
     const a = new window.Audio(`/audio/${file}`);
     a.volume = 0.95;
+    a.playbackRate = rate;
+    if (rate !== 1) a.preservesPitch = false;
     a.play().catch(() => {});
     return true;
   }
@@ -147,6 +149,17 @@ const SFX = {
   },
   block: (c, o) => tone(c, o, { type: 'triangle', from: 1800, to: 1200, dur: 0.12, vol: 0.3 }),
   whiff: (c, o) => noise(c, o, { dur: 0.12, freq: 2500, sweep: 800, vol: 0.2 }),
+  footstep: (c, o) => noise(c, o, { dur: 0.075, freq: 460, sweep: 250, vol: 0.32, q: 0.65 }),
+  skid: (c, o) => noise(c, o, { dur: 0.19, freq: 1450, sweep: 430, vol: 0.32, q: 0.85 }),
+  swing: (c, o) => noise(c, o, { dur: 0.2, freq: 700, sweep: 2650, vol: 0.33, q: 0.7 }),
+  rush: (c, o) => {
+    noise(c, o, { dur: 0.26, freq: 570, sweep: 1850, vol: 0.32, q: 0.55 });
+    tone(c, o, { from: 330, to: 150, dur: 0.16, vol: 0.12 });
+  },
+  land: (c, o) => {
+    noise(c, o, { dur: 0.11, freq: 390, vol: 0.27, q: 0.6 });
+    tone(c, o, { from: 115, to: 55, dur: 0.14, vol: 0.24 });
+  },
   beep: (c, o) => tone(c, o, { type: 'square', from: 660, dur: 0.12, vol: 0.2 }),
   go: (c, o) => tone(c, o, { type: 'square', from: 990, dur: 0.35, vol: 0.25 }),
   gong: (c, o) => {

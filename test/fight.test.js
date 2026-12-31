@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createFight, stepFight } from '../server/fight.js';
-import { FIGHT } from '../shared/constants.js';
 
 function duel() {
   const a = { id: 'a', input: { mx: 0, my: 0, gd: false } };
@@ -57,6 +56,16 @@ test('a kick while running at the other bear is a charge', () => {
   assert.equal(hits[0]?.move, 'tackle');
 });
 
+test('kicking while retreating dodges backward without hitting the opponent', () => {
+  const { b, fight, run, hits } = duel();
+  const startX = fight.f.b.x;
+  b.input.mx = 1;
+  run(250, { a: { punch: true }, b: { kick: true } });
+  assert.equal(fight.f.b.act.kind, 'backstep');
+  assert.ok(fight.f.b.x - startX > 0.6);
+  assert.deepEqual(hits, []);
+});
+
 test('three punches landed in a row make a flurry, and two punches then a kick a spin', () => {
   const { fight, run, hits } = duel();
   const punch = () => {
@@ -67,7 +76,7 @@ test('three punches landed in a row make a flurry, and two punches then a kick a
   punch();
   punch();
   assert.equal(hits[2].combo, 'Лапки-тарахтелки');
-  assert.equal(hits[2].base, FIGHT.moves.punch.damage + FIGHT.flurryBonus);
+  assert.equal(hits[2].points, 2);
 
   punch();
   punch();
@@ -75,4 +84,5 @@ test('three punches landed in a row make a flurry, and two punches then a kick a
   run(800, { a: { kick: true } });
   assert.equal(hits.at(-1).move, 'whirl');
   assert.equal(hits.at(-1).combo, 'Медвежий вихрь');
+  assert.equal(hits.at(-1).points, 2);
 });

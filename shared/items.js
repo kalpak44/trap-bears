@@ -1,6 +1,5 @@
-// Kinds: `trap` is hidden in a hideout with A, `passive` works on
-// its own from the bag, `counter` defuses one kind of trap, `instant` is used on pickup and
-// `key` is one of the four exit keys, carried outside the bag.
+// Kinds: `trap` is placed with A, `passive` works from the bag, `counter` counters a trap,
+// `instant` is used on pickup, and `key` is carried outside the bag.
 export const ITEMS = {
   shovel: { kind: 'trap', label: 'Лопата', icon: '⛏️', hint: 'Выкопай яму, из которой не выбраться' },
   banana: { kind: 'trap', label: 'Банан', icon: '🍌', hint: 'Брось скользкую кожуру' },
@@ -20,8 +19,8 @@ export const ITEMS = {
   honeybucket: { kind: 'trap', label: 'Ведро мёда', icon: '🍯', hint: 'Повесь над дверью — фу-у-у, липко!' },
   soap: { kind: 'trap', label: 'Скользкий пол', icon: '🧼', hint: 'Мишка уедет прямо в стену' },
   ladder: { kind: 'passive', label: 'Лестница', icon: '🪜', hint: 'Быстро вылезти из ямы' },
-  club: { kind: 'passive', label: 'Подушка-дубина', icon: '🏏', hint: 'Сильнее бьёт в драке', uses: 5 },
-  helmet: { kind: 'passive', label: 'Шлем-кастрюля', icon: '🪖', hint: 'Вдвое меньше урона, спасает от пылесоса', uses: 3 },
+  club: { kind: 'passive', label: 'Подушка-дубина', icon: '🏏', hint: 'Мягкая подушка', uses: 5 },
+  helmet: { kind: 'passive', label: 'Шлем-кастрюля', icon: '🪖', hint: 'Спасает от пылесоса', uses: 3 },
   umbrella: { kind: 'counter', label: 'Зонтик', icon: '☂️', hint: 'Мухобойка не страшна' },
   scissors: { kind: 'counter', label: 'Ножницы', icon: '✂️', hint: 'Разрежут любую сетку' },
   sponge: { kind: 'counter', label: 'Губка', icon: '🧽', hint: 'Впитает мёд' },
@@ -31,8 +30,9 @@ export const ITEMS = {
   goggles: { kind: 'counter', label: 'Очки для плавания', icon: '🥽', hint: 'Торт не попадёт в глаза' },
   compass: { kind: 'counter', label: 'Компас', icon: '🧭', hint: 'Зелье-путаница не запутает' },
   perfume: { kind: 'counter', label: 'Духи', icon: '🌸', hint: 'Перебьют любую вонючку' },
-  berries: { kind: 'instant', label: 'Ягоды', icon: '🍓', hint: 'Лечат' },
   carrot: { kind: 'instant', label: 'Морковка-турбо', icon: '🥕', hint: 'Бегаешь быстрее' },
+  honeyBonus: { kind: 'trap', label: 'Ведро мёда', icon: '🍯', hint: 'Нажми A, чтобы разлить мёд на полу' },
+  hintGlasses: { kind: 'instant', label: 'Очки', icon: '👓', hint: 'Дают одну подсказку на мини-карте' },
   key: { kind: 'key', label: 'Ключ', icon: '🔑', hint: 'Собери все 4 — и выход откроется' },
 };
 
@@ -103,10 +103,9 @@ export const ZONE_LOADOUT = [
   'goggles',
   'compass',
   'perfume',
-  'berries',
 ];
 
 // Too strong to find while gathering: one per zone appears on the floor when the hunt begins.
 export const HUNT_LOADOUT = ['vacuum'];
 
-export const RESPAWN_LOADOUT = ['berries', 'carrot'];
+export const RESPAWN_LOADOUT = ['carrot'];

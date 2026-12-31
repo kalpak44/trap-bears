@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { buildBear, animateBear, mat } from './bear.js';
 import { stars } from './props.js';
-import { PLAYER } from '../../shared/constants.js';
+import { FIGHT, TICK_MS } from '../../shared/constants.js';
 
 // The bonk fight: a sunny side-view arena, your bear always on the left.
 export class FightScene {
@@ -51,21 +51,35 @@ export class FightScene {
   }
 
   start(meLook, foeLook, meName, foeName, iAmA) {
-    for (const b of [this.left, this.right]) if (b) this.scene.remove(b.root);
+    for (const b of [this.left, this.right]) {
+      if (!b) continue;
+      this.scene.remove(b.root, b.shadow);
+      b.shield.geometry.dispose();
+      b.shield.material.dispose();
+      b.shadow.geometry.dispose();
+      b.shadow.material.dispose();
+    }
     // The server's fighter `a` starts on the left; a `b` player sees the duel mirrored,
     // so your own bear always begins on the left.
     this.mirror = iAmA ? 1 : -1;
-    this.startedAt = performance.now();
     this.ending = null;
     this.shake = 0;
     this.slowUntil = 0;
-    for (const b of this.bits ?? []) this.scene.remove(b.m);
+    this.quietUntil = 0;
+    this.camFocus = 0;
+    this.camZoom = 6.2;
+    this.last = null;
+    this.pops.replaceChildren();
+    for (const b of this.bits ?? []) {
+      this.scene.remove(b.m);
+      b.m.material.dispose();
+    }
     this.bits = [];
     this.left = this.fighter(meLook, -1);
     this.right = this.fighter(foeLook, 1);
     document.getElementById('f-name-a').textContent = meName;
     document.getElementById('f-name-b').textContent = foeName;
-    this.banner('БОЙ!', 1200);
+    this.banner('БОЙ!', 760);
   }
 
   banner(text, ms, cls = '') {
@@ -105,11 +119,10 @@ export class FightScene {
     shadow.position.y = 0.01;
     this.scene.add(shadow);
     this.scene.add(root);
-    return { root, bear, stars: s, shield, shadow, side, lastX: root.position.x, speed: 0, idleSince: performance.now() };
+    return { root, bear, stars: s, shield, shadow, side, stride: 0, gait: 0, foot: 0, idleSince: performance.now() };
   }
 
-  // Hits squash the victim like jelly, shake the camera and spray stars (feathers for a
-  // pillow club). A big hit launches the bear, and a super one also slows time and flashes.
+  // Hits squash the victim like jelly, shake the camera and spray stars. A super hit briefly slows the animation.
   onEvent(e, myId) {
     if (!this.left) return;
     const mine = (id) => id === myId;
@@ -123,7 +136,7 @@ export class FightScene {
           : e.move === 'kick'
             ? 'БУМ!'
             : pick(['БАЦ!', 'ХРЯСЬ!', 'ТЮК!', 'БДЫЩ!']);
-      this.pop(e.club ? `${word} 🏏` : word, victim, e.crit ? 'crit' : '');
+      this.pop(`${word} +${e.points}`, victim, e.crit ? 'crit' : '');
       if (e.combo) {
         this.banner(`${e.combo.toUpperCase()}!`, 1100, 'combo');
         this.shake = Math.max(this.shake ?? 0, 0.3);
@@ -135,19 +148,19 @@ export class FightScene {
       victim.idleSince = performance.now();
       attacker.idleSince = performance.now();
       this.shake = Math.max(this.shake, e.crit ? 0.35 : e.move === 'punch' ? 0.12 : 0.22);
-      this.spray(victim, e.club ? 'feathers' : 'stars', e.crit ? 18 : 9);
+      this.spray(victim, 'stars', e.crit ? 18 : 9);
       if (e.move !== 'punch' || e.crit) victim.launch = 1;
       if (e.crit) {
-        this.slowUntil = performance.now() + 380;
+        this.slowUntil = performance.now() + 160;
         this.flash();
       }
-      this.say(victim, pick(HURT), 0.5);
-      this.say(attacker, pick(BRAG), 0.25);
+      this.say(victim, pick(HURT), e.crit || e.combo ? 1 : 0.75);
     } else if (e.kind === 'blocked') {
       const blocker = mine(e.by) ? this.left : this.right;
       this.pop(pick(['БЛОК!', 'НЕ-А!', 'ДЗЫНЬ!']), blocker, 'block');
       this.shake = Math.max(this.shake, 0.06);
-      this.say(blocker, pick(DODGE), 0.4);
+      this.spray(blocker, 'stars', 5);
+      this.say(blocker, pick(DODGE), 0.65);
     }
   }
 
@@ -167,14 +180,15 @@ export class FightScene {
     this.onSay?.(text);
   }
 
-  spray(who, kind, count) {
+  spray(who, kind, count, height = 1.1) {
     const look = SPRAY[kind];
     for (let i = 0; i < count; i++) {
       const m = new THREE.Mesh(
         look.geo,
         new THREE.MeshLambertMaterial({ color: look.colors[i % look.colors.length], transparent: true, emissive: look.glow ?? '#000000' }),
       );
-      m.position.set(who.root.position.x, who.root.position.y + 1.1, 0.2);
+      m.position.set(who.root.position.x, height, 0.2);
+      if (kind !== 'dust') m.position.y += who.root.position.y;
       const a = Math.random() * Math.PI * 2;
       const sp = look.speed * (0.5 + Math.random());
       this.scene.add(m);
@@ -198,6 +212,7 @@ export class FightScene {
       b.m.material.opacity = Math.max(0, 1 - b.age / b.life);
       if (b.age < b.life) return true;
       this.scene.remove(b.m);
+      b.m.material.dispose();
       return false;
     });
   }
@@ -216,8 +231,9 @@ export class FightScene {
   }
 
   // After the duel: the winner dances, the loser spins dizzy and flops over.
-  outro(result) {
-    this.ending = { result, start: performance.now() };
+  outro(result, scores) {
+    if (!this.left) return;
+    this.ending = { result, scores, start: performance.now() };
     this.banner(result === 'win' ? 'ПОБЕДА!' : result === 'lose' ? 'Ой-ой…' : 'НИЧЬЯ!', 1500);
     const winner = result === 'lose' ? this.right : this.left;
     if (result !== 'draw') {
@@ -227,17 +243,18 @@ export class FightScene {
     }
   }
 
-  update(now, dt, fight, myId, players) {
-    if (fight) this.last = { fight, players };
-    else ({ fight, players } = this.last);
+  update(now, dt, fight, myId) {
+    if (fight && fight !== this.last?.fight) this.last = { fight, receivedAt: now };
+    if (!this.last) return;
+    ({ fight } = this.last);
+    const sinceSnapshot = Math.min(now - this.last.receivedAt, TICK_MS);
     const foeId = fight.a === myId ? fight.b : fight.a;
     // A super hit runs the whole scene in slow motion for a moment.
-    const slow = now < (this.slowUntil ?? 0) ? 0.25 : 1;
+    const slow = now < this.slowUntil ? 0.55 : 1;
     const sdt = dt * slow;
     this.clock = (this.clock ?? 0) + sdt;
     const t = this.clock;
     const k = 1 - Math.pow(0.0001, sdt);
-    const intro = now - this.startedAt < 1200;
     const ending = this.ending;
     for (const [f, id] of [
       [this.left, myId],
@@ -246,28 +263,49 @@ export class FightScene {
       const s = fight.s[id];
       if (!s) continue;
       const x = s.x * this.mirror;
-      f.root.position.x += (x - f.root.position.x) * k;
+      const prevX = f.root.position.x;
+      f.root.position.x += (x - prevX) * k;
       f.baseY = (f.baseY ?? 0) + (s.y - (f.baseY ?? 0)) * k;
       f.shadow.position.x = f.root.position.x;
-      const moved = Math.abs(f.root.position.x - f.lastX) / Math.max(sdt, 1e-3);
-      f.lastX = f.root.position.x;
-      f.speed += (Math.min(1, moved / 2.6) - f.speed) * 0.3;
-      f.bear.rotation.y = s.face * this.mirror > 0 ? Math.PI / 2 : -Math.PI / 2;
+      const facing = s.face * this.mirror;
+      const step = (f.root.position.x - prevX) * facing;
+      const moving = !s.act && !s.st && !s.bl && !s.cr && s.y === 0;
+      const pace = moving ? Math.min(1, Math.abs(step) / (Math.max(sdt, 1e-3) * FIGHT.walkSpeed)) : 0;
+      f.gait += (pace - f.gait) * k;
+      f.stride += step * 9;
+      const foot = Math.floor(f.stride / Math.PI);
+      if (moving && f.gait > 0.35 && foot !== f.foot) {
+        this.spray(f, 'dust', 2, 0.08);
+        this.onSound?.('footstep', 0.42);
+      }
+      f.foot = foot;
+      if (f.wasAirborne && s.y === 0) {
+        this.spray(f, 'dust', s.act === 'flop' ? 12 : 5, 0.08);
+        this.onSound?.('land', s.act === 'flop' ? 0.9 : 0.55);
+        f.landing = 1;
+      }
+      f.wasAirborne = s.y > 0;
+      f.landing = Math.max(0, (f.landing ?? 0) - sdt * 8);
 
-      let mode = 'walk';
+      const at = s.at + sinceSnapshot;
+      const move = FIGHT.moves[s.act];
+      if (s.act && (s.act !== f.lastMove || s.at < f.lastMoveAt)) f.cued = false;
+      if (move && !f.cued && at >= move.startup) {
+        f.cued = true;
+        this.onSound?.(MOVE_SOUNDS[s.act] ?? 'whiff', s.act === 'punch' ? 0.55 : 0.9);
+        if (s.act === 'backstep' || s.act === 'tackle') this.spray(f, 'dust', 6, 0.08);
+        if (BRAG[s.act]) this.say(f, BRAG[s.act], 0.75);
+      }
+      f.lastMove = s.act;
+      f.lastMoveAt = s.at;
+
+      let mode = POSES[s.act] ?? s.act ?? 'stance';
       if (s.st) mode = 'hurt';
-      else if (s.act === 'punch') mode = s.at < 110 ? 'windup' : 'punch';
-      else if (s.act === 'kick') mode = s.at < 150 ? 'crouch' : 'kick';
-      else if (s.act === 'airkick') mode = 'airkick';
-      else if (s.act === 'uppercut') mode = s.at < 120 ? 'crouch' : 'uppercut';
-      else if (s.act === 'flop') mode = 'flop';
-      else if (s.act === 'tackle') mode = 'tackle';
-      else if (s.act === 'whirl') mode = 'kick';
       else if (s.bl) mode = 'block';
       else if (s.cr) mode = 'crouch';
-      // Standing still too long turns into showing off.
-      if (mode !== 'walk' || f.speed > 0.2) f.idleSince = now;
-      else if (now - (f.idleSince ?? now) > 2500) {
+      else if (s.y > 0 && !move) mode = 'jump';
+      if (mode !== 'stance' || f.gait > 0.2) f.idleSince = now;
+      else if (now - f.idleSince > 2600) {
         const tease = TEASES[Math.floor((now - f.idleSince) / 1800) % TEASES.length];
         mode = tease;
         if (tease !== f.lastTease) {
@@ -275,7 +313,6 @@ export class FightScene {
           this.say(f, pick(TAUNT), 0.6);
         }
       }
-      if (intro) mode = 'flex';
       let spinZ = 0;
       if (ending) {
         const won = (ending.result === 'win') === (f === this.left);
@@ -285,7 +322,34 @@ export class FightScene {
         else if (et < 0.8) mode = 'dizzy';
         else spinZ = Math.min(1, (et - 0.8) * 3) * (Math.PI / 2) * -f.side;
       }
-      animateBear(f.bear, t, mode === 'walk' ? Math.max(0.15, f.speed) : 0, mode);
+      animateBear(f.bear, t, 0, mode);
+      const u = f.bear.userData;
+      if (mode === 'stance') {
+        const swing = Math.sin(f.stride) * f.gait;
+        u.legs[0].rotation.x = swing * 0.9;
+        u.legs[1].rotation.x = -swing * 0.9;
+        u.arms[0].rotation.x -= swing * 0.26;
+        u.arms[1].rotation.x += swing * 0.26;
+        u.body.position.y += f.gait * (0.03 + Math.abs(Math.sin(f.stride)) * 0.12);
+        u.body.rotation.x += Math.sign(step) * f.gait * 0.22;
+      }
+      const posing = move && !s.st && !ending;
+      const power = posing
+        ? ramp(at, 0, move.startup + 45) * (1 - ramp(at, move.startup + move.active * 0.6, move.startup + move.active + move.recovery))
+        : 0;
+      if (posing) {
+        for (const limb of [...u.arms, ...u.legs]) {
+          limb.rotation.x *= power;
+          limb.rotation.z *= power;
+          limb.scale.set(1 + (limb.scale.x - 1) * power, 1 + (limb.scale.y - 1) * power, 1 + (limb.scale.z - 1) * power);
+        }
+        const anticipation = move.startup > 0 ? Math.sin(Math.PI * Math.min(1, at / move.startup)) : 0;
+        u.body.rotation.x = u.body.rotation.x * power - anticipation * 0.27;
+        u.body.position.y = u.body.position.y * power - anticipation * 0.12;
+        u.body.position.z = power * (LUNGES[s.act] ?? 0) - anticipation * 0.17;
+      } else {
+        u.body.position.z = 0;
+      }
 
       // Jelly squash on a hit, and a tumbling launch on a big one.
       f.squash = Math.max(0, (f.squash ?? 0) - sdt * 2.5);
@@ -293,11 +357,12 @@ export class FightScene {
       f.launch = Math.max(0, (f.launch ?? 0) - sdt * 1.6);
       const air = Math.sin(Math.PI * (1 - f.launch)) * f.launch * 1.2;
       f.root.position.y = f.baseY + (f.launch > 0 ? air : 0);
-      f.root.rotation.z = f.launch * f.side * Math.PI * 2 * (1 - f.launch) + spinZ;
-      // The spinning kick turns the attacker right round; the belly flop lands flat.
-      if (s.act === 'whirl') f.bear.rotation.y += (s.at / 300) * Math.PI * 2;
-      if (s.act === 'flop') f.root.rotation.z = -f.side * 1.2;
-      const crouch = s.cr ? 0.72 : 1;
+      f.root.rotation.z = -f.launch * facing * Math.PI * 2 * (1 - f.launch) + spinZ;
+      f.bear.rotation.y = facing * Math.PI * (0.44 + power * 0.06);
+      if (posing && s.act === 'whirl') f.bear.rotation.y += facing * ramp(at, 0, move.startup + move.active) * Math.PI * 2;
+      if (posing && s.act === 'flop') f.bear.rotation.x = power * 1.25;
+      else f.bear.rotation.x = 0;
+      const crouch = (s.cr ? 0.75 : 1) - f.landing * 0.15;
       f.bear.scale.set(0.75 * (1 + wobble), 0.75 * crouch * (1 - wobble), 0.75 * (1 + wobble));
       f.shadow.scale.setScalar(1 - Math.min(0.6, f.root.position.y * 0.3));
       f.stars.visible = s.st || mode === 'dizzy';
@@ -312,15 +377,21 @@ export class FightScene {
 
     // Camera: a shake that dies away, pushed in a little while time is slowed.
     this.shake = Math.max(0, (this.shake ?? 0) - dt * 1.2);
-    const zoom = slow < 1 ? 1.3 : 0;
-    this.camZoom = (this.camZoom ?? 0) + (zoom - (this.camZoom ?? 0)) * Math.min(1, dt * 8);
-    this.camera.position.set((Math.random() - 0.5) * this.shake, 1.6 + (Math.random() - 0.5) * this.shake, 6.2 - this.camZoom);
-    this.camera.lookAt(0, 1.1, 0);
+    const leftX = this.left.root.position.x;
+    const rightX = this.right.root.position.x;
+    const focus = (leftX + rightX) / 2;
+    const halfWidth = Math.abs(rightX - leftX) / 2 + 1.1;
+    const fit = halfWidth / (Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * this.camera.aspect);
+    const distance = Math.max(fit, slow < 1 ? 5.2 : 6.2);
+    this.camFocus += (focus - this.camFocus) * Math.min(1, dt * 5);
+    this.camZoom += (distance - this.camZoom) * Math.min(1, dt * 6);
+    this.camera.position.set(this.camFocus + (Math.random() - 0.5) * this.shake, 1.6 + (Math.random() - 0.5) * this.shake, this.camZoom);
+    this.camera.lookAt(this.camFocus, 1.1, 0);
 
-    const hp = (id) => Math.max(0, (players.find((p) => p.id === id)?.hp ?? 0) / PLAYER.maxHp) * 100;
-    document.getElementById('f-hp-a').style.width = `${hp(myId)}%`;
-    document.getElementById('f-hp-b').style.width = `${hp(foeId)}%`;
-    document.getElementById('f-timer').textContent = Math.ceil(fight.left / 1000);
+    const score = (id) => ending?.scores[id] ?? fight.s[id].score;
+    document.getElementById('f-score-a').textContent = String(score(myId));
+    document.getElementById('f-score-b').textContent = String(score(foeId));
+    document.getElementById('f-timer').textContent = ending ? '' : Math.ceil(fight.left / 1000);
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -334,14 +405,26 @@ export class FightScene {
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
 
 // What a bear says in a fight; the matching voice clips are generated from server/lines.js.
-const HURT = ['Ой!', 'Ай-ай-ай!', 'Нечестно!'];
-const BRAG = ['Получай!', 'Вот тебе!'];
+const HURT = ['Ой!', 'Ай-ай-ай!', 'Ой-ой-ой-ой!'];
+const BRAG = { uppercut: 'Получай!', flop: 'Уиииии!', tackle: 'Вот тебе!', whirl: 'Получай!' };
+const POSES = { whirl: 'kick', backstep: 'retreat' };
+const LUNGES = { punch: 0.31, kick: 0.21, airkick: 0.21, uppercut: 0.22, tackle: 0.2, backstep: -0.21 };
+const MOVE_SOUNDS = { kick: 'swing', airkick: 'swing', uppercut: 'swing', whirl: 'swing', tackle: 'rush', backstep: 'skid', flop: 'rush' };
+const ramp = (value, from, to) => THREE.MathUtils.smoothstep(value, from, to);
 const DODGE = ['Мимо!', 'Не попал!'];
 const TAUNT = ['Ну давай!', 'Скучно-о-о…'];
 const WIN = ['Я чемпион!'];
 const TEASES = ['wave', 'scratch', 'dance'];
 
 const SPRAY = {
+  dust: {
+    geo: new THREE.DodecahedronGeometry(0.075, 0),
+    colors: ['#f5dfb9', '#ffedca'],
+    speed: 0.85,
+    up: 0.35,
+    life: 0.28,
+    gravity: 3,
+  },
   stars: {
     geo: new THREE.OctahedronGeometry(0.07),
     colors: ['#ffe14d', '#ffffff', '#ff8fd8'],
@@ -351,5 +434,4 @@ const SPRAY = {
     gravity: 6,
     glow: '#664400',
   },
-  feathers: { geo: new THREE.BoxGeometry(0.12, 0.02, 0.07), colors: ['#ffffff', '#ffe0ef'], speed: 2, up: 2, life: 1.5, gravity: 1.2 },
 };

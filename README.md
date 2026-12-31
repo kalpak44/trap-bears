@@ -4,16 +4,22 @@ A browser party game for phones. Two to four bears search houses for keys and co
 
 ## How a round goes
 
-One key is hidden in each of the four houses. Stand near a piece of furniture and press B to search it.
+Each of the four houses has one key in a randomly selected hideout. Press B near a fridge, painting or other furniture to search it.
 When one bear holds all four keys, the exit in the centre opens. That bear wins by reaching the exit.
 
-Each house has a 3×3 grid of rooms. Every room except the hallway has one searchable hideout.
-All hideouts start closed. Searching an empty hideout leaves it open so you can remember where you looked.
+Each house has a 3×3 grid of rooms. You can search furniture and paintings in every room outside the spawn hall.
+Two pairs of glasses are hidden on the whole map, in separate hideouts from the keys. Find a pair to
+automatically mark one hidden or dropped key on your minimap until someone picks it up. If all keys are
+already held, the bear reacts to an empty map. Four honey buckets are hidden in separate hideouts.
+Press A with a bucket in your inventory to pour a honey trap on the floor. The placer sees the pour.
+Everyone sees the first bear to step in the puddle react, even if it is the placer. That bear walks
+more slowly and leaves sticky footprints for 30 seconds.
 
-Fights are 60-second side-view duels. The stick walks, jumps and crouches, A punches, B kicks and 🛡 blocks.
-Winning on points takes one key from the other bear. A knockout takes all their keys and leaves the other
-bear seeing stars for a few seconds. Combos include ↓+A for an uppercut, A in the air for a belly flop,
-B while running for a charge, three landed punches for a flurry, and A A B for a spinning kick.
+Fights last up to 45 seconds. The first bear to score five points wins, or the higher score wins at the
+end of the timer. The loser freezes for 30 seconds with stars and a countdown above their head.
+The stick walks, jumps and crouches, A punches, B kicks and 🛡 blocks. Combos include ↓+A for an uppercut, A in the air for a belly flop,
+B while running toward the opponent for a charge, three landed punches for a flurry, and A A B for a spinning kick.
+Move away from the opponent and press B to backstep.
 
 ## Develop
 

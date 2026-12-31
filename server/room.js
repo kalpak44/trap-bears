@@ -3,6 +3,7 @@ import {
   PHASE_MS,
   PLAYER,
   TRAP,
+  HONEY_TRAP,
   FIGHT,
   PICKUP,
   TILE,
@@ -25,6 +26,7 @@ import { createFight, stepFight, fightView } from './fight.js';
 
 // Two players face each other across a neutral zone; three or four fill zones in order.
 const SLOT_ORDER = { 2: [0, 3], 3: [0, 1, 2], 4: [0, 1, 2, 3] };
+const HIDEOUT_BONUSES = { hintGlasses: 2, honeyBonus: 4 };
 
 // Shortens every phase for local testing; production leaves it unset.
 const PHASE_SCALE = Number(process.env.PHASE_SCALE ?? 1) || 1;
@@ -50,6 +52,7 @@ export class Room {
     this.lastReal = now();
     this.maze = null;
     this.items = new Map();
+    this.honeyPuddles = new Map();
     this.furniture = new Map();
     this.fights = new Map();
     this.cutscene = null;
@@ -194,6 +197,7 @@ export class Room {
     this.phase = PHASE.LOBBY;
     this.maze = null;
     this.items.clear();
+    this.honeyPuddles.clear();
     this.furniture.clear();
     this.fights.clear();
     this.cutscene = null;
@@ -240,7 +244,6 @@ export class Room {
         x: center(s.x),
         y: center(s.y),
         dir: 0,
-        hp: PLAYER.maxHp,
         alive: true,
         state: 'free',
         stateUntil: 0,
@@ -258,6 +261,7 @@ export class Room {
         inv: [],
         sel: 0,
         keys: 0,
+        hintTargets: [],
         searching: null,
         keyWarnAt: 0,
         lastA: p.input.a,
@@ -267,6 +271,7 @@ export class Room {
       });
     });
     this.items.clear();
+    this.honeyPuddles.clear();
     this.fights.clear();
     this.placeFurniture();
     // One open phase from the first second, with no clock: the round ends only when a bear
@@ -287,19 +292,28 @@ export class Room {
     });
   }
 
-  // The same furniture in the same spots in every zone, holding the same things.
+  // Draw a different hideout from the shared layout for each house.
   placeFurniture() {
     this.furniture.clear();
     const spots = this.maze.furnitureSpots;
-    const keySlot = Math.floor(this.rand() * spots.length);
+    const keySpots = [...spots];
     for (let zone = 0; zone < 4; zone++) {
-      spots.forEach((spot, i) => {
+      const [keySpot] = keySpots.splice(Math.floor(this.rand() * keySpots.length), 1);
+      for (const spot of spots) {
         const m = mirror(spot.x, spot.y, zone, this.maze.size);
         const id = `f${this.nextId++}`;
         const wall = { x: zone & 1 ? -spot.wall.x : spot.wall.x, y: zone & 2 ? -spot.wall.y : spot.wall.y };
-        const items = i === keySlot ? [{ type: 'key' }] : [];
+        const items = spot === keySpot ? [{ type: 'key' }] : [];
         this.furniture.set(id, { id, kind: spot.kind, x: center(m.x), y: center(m.y), wall, zone, items, rig: null, searched: false });
-      });
+      }
+    }
+
+    const empty = [...this.furniture.values()].filter((piece) => piece.items.length === 0);
+    for (const [type, count] of Object.entries(HIDEOUT_BONUSES)) {
+      for (let i = 0; i < count; i++) {
+        const [piece] = empty.splice(Math.floor(this.rand() * empty.length), 1);
+        piece.items.push({ type });
+      }
     }
   }
 
@@ -327,7 +341,7 @@ export class Room {
     p.searching = null;
     p.state = 'free';
     if (!f) return;
-    if (f.rig && f.rig.owner !== p.id) {
+    if (f.rig) {
       const trap = { ...f.rig, x: f.x, y: f.y };
       f.rig = null;
       this.applyTrap(p, trap);
@@ -338,11 +352,22 @@ export class Room {
       const def = ITEMS[it.type];
       if (def.kind === 'key') {
         this.gainKey(p);
+      } else if (it.type === 'hintGlasses') {
+        this.revealKey(p);
       } else if (def.kind === 'instant') {
-        if (it.type === 'berries') p.hp = Math.min(PLAYER.maxHp, p.hp + PICKUP.healAmount);
         if (it.type === 'carrot') p.speedUntil = this.g + PICKUP.speedMs;
       } else if (p.inv.length < PLAYER.inventory) {
         p.inv.push({ type: it.type, uses: def.uses ?? 1 });
+        if (it.type === 'honeyBonus') {
+          this.queueScene({
+            kind: 'honeyFound',
+            victim: p.id,
+            at: { x: p.x, y: p.y },
+            caption: `${p.name} нашёл ведро мёда!`,
+            line: 'Ура, у меня всё есть!',
+            ms: 1750,
+          });
+        }
       } else {
         return true;
       }
@@ -351,6 +376,21 @@ export class Room {
     });
     f.searched = true;
     this.event({ kind: 'searched', id: p.id, f: f.id, found, private: p.id });
+  }
+
+  revealKey(p) {
+    const keys = [...this.keyLocations().keys()];
+    const unmarked = keys.filter((id) => !p.hintTargets.includes(id));
+    const target = pick(unmarked.length ? unmarked : keys, this.rand);
+    if (target && !p.hintTargets.includes(target)) p.hintTargets.push(target);
+    this.queueScene({
+      kind: target ? 'glassesFound' : 'glassesEmpty',
+      victim: p.id,
+      at: { x: p.x, y: p.y },
+      caption: target ? `${p.name} нашёл очки! Ключ отмечен.` : `${p.name} сердится: карта пуста!`,
+      line: target ? 'Ура, у меня всё есть!' : 'Нечестно!',
+      ms: target ? 2000 : 2100,
+    });
   }
 
   // The fourth key opens the exit for everyone, and the race to it begins.
@@ -410,6 +450,7 @@ export class Room {
         p.alive = false;
         p.state = 'ko';
         this.dropKit(p);
+        this.spill(p);
         this.event({ kind: 'left', id: p.id });
       }
     }
@@ -462,11 +503,9 @@ export class Room {
         // Smack into the wall: flattened, then dizzy.
         p.state = 'stun';
         p.stateUntil = g + TRAP.soap.stunMs;
-        p.hp -= TRAP.soap.damage;
         const owner = this.players.get(p.skate.owner);
         this.capture('soap', p, owner, CUTSCENE_MS, { wall: { x: Math.sign(p.skate.x), y: Math.sign(p.skate.y) } });
         p.skate = null;
-        if (p.hp <= 0) this.knockOut(p, owner);
       } else if (g >= p.stateUntil) {
         p.state = 'free';
         p.skate = null;
@@ -487,10 +526,8 @@ export class Room {
     }
 
     if (p.state !== 'free' && g >= p.stateUntil) {
-      if (p.state === 'ko') {
-        p.hp = PLAYER.maxHp;
-        p.immuneUntil = g + KO.graceMs;
-      }
+      if (p.state === 'ko') p.immuneUntil = g + KO.graceMs;
+      if (p.state === 'frozen') p.immuneUntil = g + FIGHT.immunityMs;
       p.state = 'free';
       this.event({ kind: 'free', id: p.id });
     }
@@ -511,12 +548,17 @@ export class Room {
       p.dir = Math.atan2(my, mx);
     }
 
+    if (this.stepInHoney(p)) return;
+
     // B (or the keyboard search shortcut) searches the nearest hideout.
     if (sPressed || bPressed) {
       this.startSearch(p);
       if (p.state === 'search') return;
     }
-    if (aPressed) this.useItem(p);
+    if (aPressed) {
+      this.useItem(p);
+      if (p.state === 'pourHoney') return;
+    }
     this.pickUp(p);
 
     if (this.phase === PHASE.ESCAPE && tileAt(this.maze, Math.floor(p.x), Math.floor(p.y)) === TILE.EXIT) {
@@ -530,11 +572,13 @@ export class Room {
   }
 
   useItem(p) {
-    const held = p.inv[p.sel];
-    if (!held) {
-      this.say(p, 'wave');
+    const bucket = p.inv.findIndex((item) => item.type === 'honeyBonus');
+    if (bucket >= 0) {
+      this.pourHoney(p, bucket);
       return;
     }
+    const held = p.inv[p.sel];
+    if (!held) return;
     const def = ITEMS[held.type];
     if (def.kind !== 'trap') {
       this.event({ kind: 'hint', id: p.id, item: held.type, private: p.id });
@@ -554,6 +598,68 @@ export class Room {
     this.event({ kind: 'placed', id: p.id, item: held.type, x: piece.x, y: piece.y, furniture: true });
   }
 
+  pourHoney(p, bucket) {
+    const { radius, reach, pourMs } = HONEY_TRAP;
+    const floor = move(this.maze, p, Math.cos(p.dir) * reach, Math.sin(p.dir) * reach, PLAYER.radius, this.phase);
+    for (const puddle of this.honeyPuddles.values()) {
+      if (dist(floor, puddle) < radius * 2) {
+        this.event({ kind: 'occupied', private: p.id });
+        return;
+      }
+    }
+
+    const id = `h${this.nextId++}`;
+    const at = { x: p.x, y: p.y };
+    const pool = { x: floor.x, y: floor.y };
+    p.state = 'pourHoney';
+    p.stateUntil = this.g + pourMs;
+    this.honeyPuddles.set(id, {
+      ...pool,
+      armedAt: p.stateUntil,
+      ownerToClear: dist(at, pool) <= radius ? p.id : null,
+    });
+    this.consume(p, bucket);
+    this.event({
+      kind: 'cutscene',
+      scene: 'honeyPour',
+      victim: p.id,
+      private: p.id,
+      at,
+      pool,
+      dir: p.dir,
+      caption: 'Ловушка из мёда!',
+      line: 'Хи-хи-хи!',
+      ms: pourMs,
+    });
+  }
+
+  stepInHoney(p) {
+    const { radius, slowMs } = HONEY_TRAP;
+    for (const [id, puddle] of this.honeyPuddles) {
+      if (this.g < puddle.armedAt) continue;
+      const inside = dist(p, puddle) <= radius;
+      if (puddle.ownerToClear === p.id) {
+        if (!inside) puddle.ownerToClear = null;
+        continue;
+      }
+      if (!inside) continue;
+      this.honeyPuddles.delete(id);
+      p.stickyUntil = this.g + slowMs;
+      p.slowUntil = Math.max(p.slowUntil, p.stickyUntil);
+      this.queueScene({
+        kind: 'honeyStepped',
+        victim: p.id,
+        at: { x: p.x, y: p.y },
+        pool: { x: puddle.x, y: puddle.y },
+        caption: `${p.name} вляпался в мёд!`,
+        line: 'Нечестно!',
+        ms: 1750,
+      });
+      return true;
+    }
+    return false;
+  }
+
   consume(p, index) {
     p.inv.splice(index, 1);
     if (p.sel >= p.inv.length) p.sel = Math.max(0, p.inv.length - 1);
@@ -569,7 +675,6 @@ export class Room {
         this.event({ kind: 'pickup', id: p.id, item: it.type });
         continue;
       } else if (def.kind === 'instant') {
-        if (it.type === 'berries') p.hp = Math.min(PLAYER.maxHp, p.hp + PICKUP.healAmount);
         if (it.type === 'carrot') p.speedUntil = this.g + PICKUP.speedMs;
       } else if (p.inv.length < PLAYER.inventory) {
         p.inv.push({ type: it.type, uses: def.uses ?? 1 });
@@ -646,9 +751,7 @@ export class Room {
       p.state = t.type;
       p.stateUntil = g + TRAP[t.type].holdMs;
     }
-    p.hp -= TRAP[t.type].damage;
     this.capture(t.type, p, owner, CUTSCENE_MS, { furniture: true });
-    if (p.hp <= 0) this.knockOut(p, owner);
   }
 
   // A random floor tile a few steps away that the bear could walk to, for the spring.
@@ -738,36 +841,12 @@ export class Room {
     const landed = stepFight(fight, this.players, presses, this.g, dt, this.rand);
     a.press = {};
     b.press = {};
-    for (const e of landed) {
-      if (e.kind === 'blocked') {
-        this.event(e);
-        continue;
-      }
-      const me = this.players.get(e.by);
-      const foe = this.players.get(e.to);
-      let dmg = e.base;
-      const club = me.inv.findIndex((i) => i.type === 'club');
-      if (club >= 0) {
-        dmg += FIGHT.clubBonus;
-        if (--me.inv[club].uses <= 0) this.consume(me, club);
-      }
-      if (e.crit) dmg = Math.round(dmg * 1.5);
-      const helmet = foe.inv.findIndex((i) => i.type === 'helmet');
-      if (helmet >= 0) {
-        dmg = Math.ceil(dmg / 2);
-        if (--foe.inv[helmet].uses <= 0) this.consume(foe, helmet);
-      }
-      foe.hp -= dmg;
-      fight.f[me.id].dealt += dmg;
-      this.event({ kind: 'hit', by: me.id, to: foe.id, move: e.move, dmg, crit: e.crit, club: club >= 0, combo: e.combo });
-      if (foe.hp <= 0) {
-        this.endFight(fight, foe);
-        this.knockOut(foe, me);
-        return;
-      }
+    for (const event of landed) this.event(event);
+    const aScore = fight.f[a.id].score;
+    const bScore = fight.f[b.id].score;
+    if (Math.max(aScore, bScore) >= FIGHT.pointsToWin || this.g >= fight.endsAt) {
+      this.endFight(fight, aScore === bScore ? null : aScore < bScore ? a : b);
     }
-    // On time, the bear with less health left is the one who goes home dizzy.
-    if (this.g >= fight.endsAt) this.endFight(fight, a.hp === b.hp ? null : a.hp < b.hp ? a : b);
   }
 
   endFight(fight, loser) {
@@ -786,18 +865,11 @@ export class Room {
       const r = move(this.maze, p, Math.cos(ang) * push * s, Math.sin(ang) * push * s, PLAYER.radius, this.phase);
       p.x = r.x;
       p.y = r.y;
-      p.state = p === loser ? 'stun' : 'free';
-      p.stateUntil = p === loser ? this.g + FIGHT.loserStunMs : 0;
+      p.state = p === loser ? 'frozen' : 'free';
+      p.stateUntil = p === loser ? this.g + FIGHT.freezeMs : 0;
     }
-    // The winner of a fight on points takes one key from the loser.
-    const winner = loser ? (loser === a ? b : a) : null;
-    let stole = null;
-    if (winner?.alive && loser?.alive && loser.keys > 0) {
-      stole = 'key';
-      loser.keys -= 1;
-      this.gainKey(winner);
-    }
-    this.event({ kind: 'fightEnd', a: a.id, b: b.id, loser: loser?.id ?? null, stole });
+    const scores = { [a.id]: fight.f[a.id].score, [b.id]: fight.f[b.id].score };
+    this.event({ kind: 'fightEnd', a: a.id, b: b.id, loser: loser?.id ?? null, scores });
   }
 
   endFightOf(p) {
@@ -809,7 +881,6 @@ export class Room {
   // Out cold for a while with stars overhead: the bag spills on the floor, and whoever did
   // it takes every key. With nobody to take them, the keys fall on the floor too.
   knockOut(p, by) {
-    p.hp = 0;
     p.state = 'ko';
     p.stateUntil = this.g + KO.dizzyMs;
     p.slide = p.skate = p.flight = null;
@@ -906,6 +977,17 @@ export class Room {
     ]);
   }
 
+  keyLocations() {
+    const locations = new Map();
+    for (const piece of this.furniture.values()) {
+      if (piece.items.some((item) => item.type === 'key')) locations.set(piece.id, [piece.x, piece.y]);
+    }
+    for (const item of this.items.values()) {
+      if (item.type === 'key') locations.set(item.id, [round(item.x), round(item.y)]);
+    }
+    return locations;
+  }
+
   flush() {
     const events = this.events;
     this.events = [];
@@ -919,7 +1001,6 @@ export class Room {
       x: round(p.x),
       y: round(p.y),
       dir: round(p.dir),
-      hp: Math.max(0, p.hp),
       alive: p.alive,
       state: p.state,
       left: Math.max(0, p.stateUntil - g),
@@ -936,6 +1017,10 @@ export class Room {
       zone: zoneOf(this.maze, p.x, p.y),
     }));
     const items = [...this.items.values()].map((i) => [i.id, i.type, i.x, i.y]);
+    const honeyPuddles = [];
+    for (const [id, puddle] of this.honeyPuddles) {
+      if (g >= puddle.armedAt) honeyPuddles.push([id, round(puddle.x), round(puddle.y)]);
+    }
     const fights = [...this.fights.values()].map((f) => fightView(f, g));
     const base = {
       t: 'state',
@@ -944,14 +1029,20 @@ export class Room {
       frozen: Boolean(this.cutscene),
       players,
       items,
+      honeyPuddles,
       fights,
       winner: this.winner,
     };
+    let keyLocations;
     for (const p of this.players.values()) {
       if (p.bot) continue;
       this.sendTo(p.id, {
         ...base,
         furniture: this.furnitureFor(p),
+        keyHints:
+          p.hintTargets.length && p.alive && this.inGame()
+            ? p.hintTargets.map((id) => (keyLocations ??= this.keyLocations()).get(id)).filter(Boolean)
+            : undefined,
         inv: p.inv,
         sel: p.sel,
         ev: events.filter((e) => !e.private || e.private === p.id),

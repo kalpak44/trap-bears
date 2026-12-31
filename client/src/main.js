@@ -25,6 +25,11 @@ const TABS = [
 ];
 const REASONS = { last: 'Остался последним!', exit: 'Первым добежал до выхода!', time: 'Был ближе всех к выходу!' };
 const SCENE_SFX = {
+  glassesFound: 'pickup',
+  honeyFound: 'pickup',
+  honeyPour: 'gulp',
+  honeyStepped: 'splat',
+  glassesEmpty: 'nope',
   honeybucket: 'splash',
   soap: 'splat',
   shocker: 'zap',
@@ -60,6 +65,7 @@ const fightScene = new FightScene(renderer);
 const controls = new Controls();
 const audio = new Audio();
 fightScene.onSay = (text) => audio.voice(text);
+fightScene.onSound = (name, volume) => audio.sfx(name, volume);
 world.onSound = (name) => audio.sfx(name);
 fightScene.onCombo = () => {
   audio.sfx('crit');
@@ -212,6 +218,7 @@ $('share').onclick = async () => {
   }
 };
 const leave = () => {
+  clearTimeout(app.cutLaughTimer);
   net.send({ t: 'leave' });
   net.room = null;
   app.code = null;
@@ -438,6 +445,8 @@ function onMessage(m) {
       app.maze = generateMaze(m.seed, m.q);
       app.roster = m.roster;
       app.state = null;
+      app.fight = null;
+      app.outroUntil = 0;
       app.pred = null;
       app.over = null;
       world.build(app.maze, m.roster, m.you);
@@ -475,14 +484,13 @@ function onState(s) {
       app.pred.y += (me.y - app.pred.y) * 0.08;
     }
   }
-  for (const e of s.ev) onEvent(e);
-
   const fight = s.fights.find((f) => f.a === app.me || f.b === app.me);
   if (fight && !app.fight) {
     const foeId = fight.a === app.me ? fight.b : fight.a;
     const r = (id) => app.roster.find((x) => x.id === id);
     fightScene.start(r(app.me).look, r(foeId).look, r(app.me).name, r(foeId).name, fight.a === app.me);
   }
+  for (const e of s.ev) onEvent(e);
   app.fight = fight ?? null;
   if (app.screen === 'game') show('game');
 
@@ -513,9 +521,11 @@ function onEvent(e) {
       document.body.classList.add('cine');
       $('cut-caption').textContent = e.caption;
       audio.sfx(SCENE_SFX[e.scene] ?? 'boing');
-      if (e.scene === 'door' || e.scene === 'gates') audio.voice(e.caption);
-      // Every caught prank ends on a comedy sting, as if an audience were watching.
-      if (e.victim) setTimeout(() => audio.sfx(Math.random() < 0.5 ? 'rimshot' : 'wahwah'), Math.max(0, e.ms - 700));
+      clearTimeout(app.cutLaughTimer);
+      if (e.scene === 'honeyPour') app.cutLaughTimer = setTimeout(() => audio.voice(e.line, 0.7), Math.round(e.ms * 0.63));
+      else if (e.scene === 'door' || e.scene === 'gates') audio.voice(e.caption);
+      else if (['glassesFound', 'glassesEmpty', 'honeyFound', 'honeyStepped'].includes(e.scene)) audio.voice(e.line);
+      else if (e.victim) setTimeout(() => audio.sfx(Math.random() < 0.5 ? 'rimshot' : 'wahwah'), Math.max(0, e.ms - 700));
       clearTimeout(app.cutTimer);
       app.cutTimer = setTimeout(() => {
         $('cutscene').classList.add('hidden');
@@ -527,6 +537,7 @@ function onEvent(e) {
       if (e.id === app.me) audio.sfx('dig');
       break;
     case 'searched':
+      if (e.found.includes('hintGlasses') || e.found.includes('honeyBonus')) break;
       if (e.found.length) {
         audio.sfx('pickup');
         toast(`Нашёл: ${e.found.map((t) => ITEMS[t].icon).join(' ')}`);
@@ -583,33 +594,27 @@ function onEvent(e) {
       if (e.a === app.me || e.b === app.me) audio.sfx('gong');
       break;
     case 'hit':
-      fightScene.onEvent(e, app.me);
       if (e.by === app.me || e.to === app.me) {
-        audio.sfx(e.club ? 'slap' : e.crit ? 'crit' : ['bonk', 'squeak', 'honk', 'bonk'][Math.floor(Math.random() * 4)]);
-        if (e.crit) audio.sfx('honk');
+        fightScene.onEvent(e, app.me);
+        audio.sfx(e.crit ? 'crit' : e.move === 'punch' ? 'bonk' : e.move === 'flop' ? 'splat' : 'slap');
       }
       break;
     case 'blocked':
-      fightScene.onEvent(e, app.me);
-      audio.sfx('block');
+      if (e.by === app.me || e.to === app.me) {
+        fightScene.onEvent(e, app.me);
+        audio.sfx('block');
+      }
       break;
     case 'needfurniture':
       toast('Ловушку можно спрятать только в мебель — подойди к ней');
       audio.sfx('nope');
       break;
-    case 'windup':
-      if (e.id === app.me) audio.sfx('whiff');
-      break;
     case 'fightEnd':
       if (e.a === app.me || e.b === app.me) {
-        fightScene.outro(!e.loser ? 'draw' : e.loser === app.me ? 'lose' : 'win');
+        fightScene.outro(!e.loser ? 'draw' : e.loser === app.me ? 'lose' : 'win', e.scores);
         app.outroUntil = performance.now() + 1600;
       }
-      if ((e.a === app.me || e.b === app.me) && e.loser) {
-        const lost = e.loser === app.me;
-        const part = e.stole ? ` ${ITEMS[e.stole].icon} ${lost ? 'отобрали!' : 'теперь твой!'}` : '';
-        toast((lost ? 'Голова кружится…' : 'Отбился!') + part, 2200);
-      }
+
       break;
     case 'free':
       if (e.id === app.me) toast('Свобода!');
@@ -638,9 +643,9 @@ function updateHud(s, me) {
   if (!me) return;
   // A pie in the face covers your own screen in cream until it drips away.
   $('pie').style.opacity = me.blind > 0 ? Math.min(1, me.blind / 1500) : 0;
-  const pct = Math.max(0, me.hp / PLAYER.maxHp) * 100;
-  $('hp-fill').style.width = `${pct}%`;
-  $('hp-fill').classList.toggle('low', pct <= 30);
+  const buckets = s.inv.filter((item) => item.type === 'honeyBonus').length;
+  $('honey-slot').classList.toggle('hidden', buckets === 0);
+  $('honey-count').textContent = `×${buckets}`;
   $('phase-name').textContent = PHASE_NAMES[s.phase] ?? '';
   // There is no clock any more; the banner shows how many keys you hold instead.
   $('phase-timer').textContent = s.phase === PHASE.OVER ? '' : `🔑 ${me.keys ?? 0}/${KEYS_NEEDED}`;
@@ -655,7 +660,10 @@ function updateHud(s, me) {
   }
   const nearPiece =
     app.pred && me.alive && me.state === 'free' && !app.fight ? world.nearestFurniture(app.pred, FURNITURE_RULES.reach) : null;
-  $('a-label').textContent = app.fight ? 'удар' : 'помахать';
+  const placeTrap = $('btn-a');
+  placeTrap.disabled = !app.fight && (!buckets || !me.alive || me.state !== 'free' || s.frozen || s.phase === PHASE.OVER);
+  placeTrap.classList.toggle('ready', !app.fight && !placeTrap.disabled);
+  $('a-label').textContent = app.fight ? 'удар' : 'поставить ловушку';
   $('b-label').textContent = app.fight ? 'пинок' : 'обыскать';
   $('btn-b').classList.toggle('dim', !app.fight && !nearPiece);
 }
@@ -713,7 +721,7 @@ function frame(now) {
       });
     }
     if (inFight() && !world.cutscene) {
-      fightScene.update(now, dt, app.fight, app.me, s.players);
+      fightScene.update(now, dt, app.fight, app.me);
     } else {
       const winner = s?.phase === PHASE.OVER ? s.winner : null;
       if (winner) {
@@ -769,7 +777,7 @@ canvas.addEventListener('pointermove', (e) => {
 });
 for (const ev of ['pointerup', 'pointercancel']) canvas.addEventListener(ev, () => (drag = null));
 
-// The minimap: the maze drawn once per round, your bear and the exit on top of it.
+// Draw the maze once per round and overlay live markers.
 const mini = $('minimap');
 const miniBase = document.createElement('canvas');
 function buildMinimap() {
@@ -807,6 +815,15 @@ function drawMinimap() {
   if (miniBase.width !== app.maze.size * 5) buildMinimap();
   const g = mini.getContext('2d');
   g.drawImage(miniBase, 0, 0);
+  g.fillStyle = '#ffd23f';
+  g.strokeStyle = '#1d1433';
+  g.lineWidth = 2;
+  for (const [kx, ky] of app.state?.keyHints ?? []) {
+    g.beginPath();
+    g.arc(kx * 5, ky * 5, 5, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+  }
   const x = app.pred.x * 5;
   const y = app.pred.y * 5;
   g.fillStyle = '#ff4d5e';

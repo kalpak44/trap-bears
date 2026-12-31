@@ -62,6 +62,24 @@ function puddle(color, r = 0.36) {
   return m;
 }
 
+const honeyPoolShape = new THREE.CircleGeometry(1, 18);
+honeyPoolShape.rotateX(-Math.PI / 2);
+
+export function honeyPuddle(radius) {
+  const g = new THREE.Group();
+  for (const [x, z, width, depth, color] of [
+    [0, 0, 0.94, 0.91, '#d38019'],
+    [-0.12, 0.06, 0.75, 0.66, '#ed9b21'],
+    [0.2, -0.07, 0.55, 0.75, '#ed9b21'],
+    [-0.27, -0.23, 0.25, 0.09, '#ffcf55'],
+    [0.35, 0.18, 0.13, 0.07, '#ffcf55'],
+  ]) {
+    const puddle = mesh(honeyPoolShape, color, x * radius, 0.014 + g.children.length * 0.001, z * radius, g);
+    puddle.scale.set(width * radius, 1, depth * radius);
+  }
+  return g;
+}
+
 function netCoil() {
   const g = new THREE.Group();
   for (let i = 0; i < 3; i++) {
@@ -358,6 +376,7 @@ function soapModel() {
 
 const ITEM_BUILDERS = {
   honeybucket: honeyBucketModel,
+  honeyBonus: honeyBucketModel,
   soap: soapModel,
   spring: springModel,
   pie: pieModel,

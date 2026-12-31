@@ -18,7 +18,7 @@ export function createFight(id, a, b, g) {
     buffer: null,
     chain: [],
     stunUntil: 0,
-    dealt: 0,
+    score: 0,
   });
   return {
     id,
@@ -42,22 +42,23 @@ export function stepFight(fight, players, presses, g, dt, rand) {
     const foe = fight.f[id === fight.a ? fight.b : fight.a];
     const { input, press } = player.bot ? botControls(f, foe, g) : { input: player.input, press: presses[id] ?? {} };
     const grounded = f.y <= 0;
+    if (f.act && g - f.act.t0 >= totalMs(f.act.kind)) f.act = null;
+    if (f.act?.kind === 'flop' && grounded && g - f.act.t0 > MOVES.flop.startup + 120) f.act = null;
     const free = g >= f.stunUntil && !f.act;
 
     f.crouch = free && grounded && input.my > FIGHT.stickThreshold;
-    f.block = g >= f.stunUntil && grounded && Boolean(input.gd) && (!f.act || f.act.kind === 'block');
+    f.block = g >= f.stunUntil && grounded && Boolean(input.gd) && !f.act;
     if (free && !f.block && !f.crouch) f.x += input.mx * FIGHT.walkSpeed * s;
     if (free && grounded && !f.block && input.my < -FIGHT.stickThreshold) f.vy = FIGHT.jumpSpeed;
     // A press during recovery or hitstun is held briefly, so mashing never drops a hit.
     if (press.kick) f.buffer = { kind: 'kick', at: g };
     else if (press.punch) f.buffer = { kind: 'punch', at: g };
-    if (f.act && g - f.act.t0 >= totalMs(f.act.kind)) f.act = null;
-    if (f.act?.kind === 'flop' && grounded && g - f.act.t0 > FIGHT.moves.flop.startup + 120) f.act = null;
     if (f.buffer && g - f.buffer.at > FIGHT.bufferMs) f.buffer = null;
     if (g >= f.stunUntil && !f.act && !f.block && f.buffer) {
       const kind = chooseMove(f, input, grounded, g);
       f.act = { kind, t0: g, hit: false };
       if (kind === 'tackle') f.vx = f.facing * FIGHT.tackleSpeed;
+      if (kind === 'backstep') f.vx = -f.facing * FIGHT.backstepSpeed;
       if (kind === 'flop') f.vy = -FIGHT.flopSpeed;
       f.buffer = null;
     }
@@ -88,7 +89,7 @@ export function stepFight(fight, players, presses, g, dt, rand) {
   ]) {
     const f = fight.f[me];
     const t = fight.f[foe];
-    if (!f.act || f.act.hit || f.act.kind === 'block') continue;
+    if (!f.act || f.act.hit || f.act.kind === 'backstep') continue;
     const m = MOVES[f.act.kind];
     const since = g - f.act.t0;
     if (since < m.startup || since > m.startup + m.active) continue;
@@ -116,18 +117,25 @@ export function stepFight(fight, players, presses, g, dt, rand) {
     f.chain.push({ kind: f.act.kind, at: g });
     const combo = COMBO_NAMES[f.act.kind] ?? (flurry ? 'Лапки-тарахтелки' : null);
     if (flurry) f.chain = [];
-    const base = m.damage + (flurry ? FIGHT.flurryBonus : 0);
-    out.push({ kind: 'hit', by: me, to: foe, move: f.act.kind, base, crit, combo });
+    const points = combo ? 2 : 1;
+    f.score += points;
+    out.push({ kind: 'hit', by: me, to: foe, move: f.act.kind, points, crit, combo });
   }
   return out;
 }
 
 function botControls(fighter, foe, g) {
   const gap = foe.x - fighter.x;
-  const inRange = Math.abs(gap) <= MOVES.punch.range;
-  const punch = inRange && !fighter.act && g >= fighter.stunUntil && g >= (fighter.nextPunchAt ?? 0);
-  if (punch) fighter.nextPunchAt = g + 950;
-  return { input: { mx: inRange ? 0 : Math.sign(gap), my: 0, gd: false }, press: { punch } };
+  const distance = Math.abs(gap);
+  const direction = Math.sign(gap);
+  const ready = !fighter.act && g >= fighter.stunUntil && g >= (fighter.nextMoveAt ?? 0);
+  const attackingFoe = foe.act && g - foe.act.t0 < MOVES[foe.act.kind].startup;
+  const retreat = ready && attackingFoe && distance < 1.4 && Math.abs(fighter.x - direction) < FIGHT.arena;
+  const inRange = distance <= MOVES.kick.range - 0.1;
+  const punch = ready && !retreat && distance <= MOVES.punch.range - 0.05 && !foe.crouch;
+  const kick = ready && (retreat || (inRange && !punch));
+  if (punch || kick) fighter.nextMoveAt = g + 720;
+  return { input: { mx: retreat ? -direction : inRange ? 0 : direction, my: 0, gd: false }, press: { punch, kick } };
 }
 
 const COMBO_NAMES = { uppercut: 'Апперкот', flop: 'Плюх', tackle: 'Таран', whirl: 'Медвежий вихрь' };
@@ -141,6 +149,7 @@ function chooseMove(f, input, grounded, g) {
     return 'punch';
   }
   if (!grounded) return 'airkick';
+  if (input.mx * f.facing < -0.7) return 'backstep';
   const recent = f.chain.filter((c) => g - c.at <= FIGHT.comboWindowMs);
   if (recent.length >= 2 && recent.slice(-2).every((c) => c.kind === 'punch')) {
     f.chain = [];
@@ -166,6 +175,7 @@ export function fightView(fight, g) {
       cr: f.crouch,
       bl: f.block,
       st: g < f.stunUntil,
+      score: f.score,
       act: f.act?.kind ?? null,
       at: f.act ? g - f.act.t0 : 0,
     };

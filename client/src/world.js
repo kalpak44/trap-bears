@@ -1,9 +1,23 @@
 import * as THREE from 'three';
-import { TILE, PHASE, JUMP } from '../../shared/constants.js';
+import { TILE, PHASE, JUMP, HONEY_TRAP } from '../../shared/constants.js';
 import { tileAt, roomAt, mirror, isPassable } from '../../shared/maze.js';
 import { ZONE_COLORS } from '../../shared/looks.js';
-import { buildBear, animateBear } from './bear.js';
-import { buildItem, buildFurniture, buildDecor, stars, bees, dustCloud, netCage, swatter, vacuum, skeleton, mole, flies } from './props.js';
+import { buildBear, animateBear, mat } from './bear.js';
+import {
+  buildItem,
+  buildFurniture,
+  buildDecor,
+  stars,
+  bees,
+  dustCloud,
+  netCage,
+  swatter,
+  vacuum,
+  skeleton,
+  mole,
+  flies,
+  honeyPuddle,
+} from './props.js';
 import { FURNITURE } from '../../shared/items.js';
 import { FURNITURE_RULES } from '../../shared/constants.js';
 
@@ -14,6 +28,9 @@ const WALL_H = 1.25;
 const CAM_DIST = 1.7;
 const CAM_HEIGHT = 3.1;
 const CAM_LOOK_Y = 0.45;
+const honeyPrintShape = new THREE.CircleGeometry(1, 10);
+honeyPrintShape.rotateX(-Math.PI / 2);
+const UP = new THREE.Vector3(0, 1, 0);
 const CLOSE = new THREE.Vector3(0, 3.6, 2.7);
 const ease = (t) => 1 - (1 - Math.min(1, Math.max(0, t))) ** 3;
 
@@ -38,7 +55,7 @@ export class World {
     this.pipCam = new THREE.PerspectiveCamera(60, 1.6, 0.05, 60);
     this.pipTarget = null;
     this.items = new Map();
-    this.traps = new Map();
+    this.honeyPuddles = new Map();
     this.tags = document.getElementById('tags');
     this.cutscene = null;
     this.fx = [];
@@ -172,7 +189,7 @@ export class World {
     }
   }
 
-  // The furniture that only furnishes: the hallway's piece and every room's second one.
+  // These pieces are decorative and never enter the room's searchable furniture list.
   placeDecorFurniture(maze) {
     for (const spot of maze.decorSpots) {
       for (let zone = 0; zone < 4; zone++) {
@@ -180,7 +197,7 @@ export class World {
         const wx = zone & 1 ? -spot.wall.x : spot.wall.x;
         const wy = zone & 2 ? -spot.wall.y : spot.wall.y;
         const g = buildFurniture(spot.kind);
-        const back = spot.kind === 'painting' ? 0.44 : 0.26;
+        const back = 0.26;
         g.position.set(m.x + 0.5 + wx * back, 0, m.y + 0.5 + wy * back);
         g.rotation.y = Math.atan2(-wx, -wy);
         this.root.add(g);
@@ -464,9 +481,26 @@ export class World {
     let bestD = reach;
     for (const [id, f] of this.furniture) {
       const d = Math.hypot(f.x - at.x, f.y - at.y);
-      if (d <= bestD) ((best = id), (bestD = d));
+      if (d <= reach && (best === null || d < bestD)) ((best = id), (bestD = d));
     }
     return best;
+  }
+
+  syncHoneyPuddles(list) {
+    const active = new Set();
+    for (const [id, x, z] of list) {
+      active.add(id);
+      if (this.honeyPuddles.has(id)) continue;
+      const puddle = honeyPuddle(HONEY_TRAP.radius);
+      puddle.position.set(x, 0, z);
+      this.honeyPuddles.set(id, puddle);
+      this.root.add(puddle);
+    }
+    for (const [id, puddle] of this.honeyPuddles) {
+      if (active.has(id)) continue;
+      this.root.remove(puddle);
+      this.honeyPuddles.delete(id);
+    }
   }
 
   applyState(state, myId) {
@@ -480,7 +514,10 @@ export class World {
       if (!p.cur) p.cur = { x: s.x, y: s.y };
       if (s.id !== myId || s.state !== 'free') p.dir = s.dir;
       const label = s.keys ? `${p.r.name} 🔑${s.keys}` : p.r.name;
-      if (p.tag.textContent !== label) p.tag.textContent = label;
+      const frozen = s.state === 'frozen';
+      const text = frozen ? `⭐ ${Math.ceil(s.left / 1000)} с` : label;
+      if (p.tag.textContent !== text) p.tag.textContent = text;
+      p.tag.classList.toggle('frozen-bear', frozen);
     }
     const seen = new Set();
     for (const [id, type, x, y] of state.items) {
@@ -493,6 +530,7 @@ export class World {
     }
     for (const [id, g] of this.items) if (!seen.has(id)) (this.root.remove(g), this.items.delete(id));
 
+    this.syncHoneyPuddles(state.honeyPuddles ?? []);
     this.syncDoorRigs(state.doorRigs);
     if (state.furniture) this.syncFurniture(state.furniture, ZONE_COLORS[this.roster.get(myId)?.slot] ?? '#fff');
     // Fights are a dust cloud for everyone who is not in them.
@@ -563,6 +601,22 @@ export class World {
     }
   }
 
+  honeyFootprint(p, from) {
+    const dx = p.cur.x - from.x;
+    const dz = p.cur.y - from.y;
+    if (Math.hypot(dx, dz) < 0.002) return;
+    if (p.honeyPrint && Math.hypot(p.cur.x - p.honeyPrint.x, p.cur.y - p.honeyPrint.y) < 0.23) return;
+    p.honeyPrint = { ...p.cur };
+    p.honeyFoot = -(p.honeyFoot ?? 1);
+    const angle = Math.atan2(dx, dz);
+    const footprint = new THREE.Mesh(honeyPrintShape, new THREE.MeshBasicMaterial({ color: '#e69520', transparent: true, opacity: 0.9 }));
+    footprint.position.set(p.cur.x + Math.cos(angle) * p.honeyFoot * 0.09, 0.021, p.cur.y - Math.sin(angle) * p.honeyFoot * 0.09);
+    footprint.rotation.y = angle;
+    footprint.scale.set(0.073, 1, 0.117);
+    this.root.add(footprint);
+    this.fx.push({ kind: 'honeyPrint', mesh: footprint, age: 0, life: 4.5 });
+  }
+
   stepFx(dt) {
     this.fx = this.fx.filter((f) => {
       if (f.kind === 'fly') {
@@ -581,6 +635,13 @@ export class World {
         return false;
       }
       f.age += dt;
+      if (f.kind === 'honeyPrint') {
+        f.mesh.material.opacity = Math.min(0.9, Math.max(0, (f.life - f.age) / 1.4));
+        if (f.age < f.life) return true;
+        this.root.remove(f.mesh);
+        f.mesh.material.dispose();
+        return false;
+      }
       f.v.y -= f.gravity * dt;
       f.mesh.position.addScaledVector(f.v, dt);
       if (f.mesh.position.y < 0.03) {
@@ -600,7 +661,8 @@ export class World {
   startCutscene(c) {
     this.endCutsceneProps();
     const victim = c.victim ? this.players.get(c.victim) : null;
-    const at = victim?.cur ? { ...victim.cur } : c.scene === 'door' ? { x: this.maze.exit.x + 0.5, y: this.maze.exit.y + 0.5 } : null;
+    const at =
+      c.at ?? (victim?.cur ? { ...victim.cur } : c.scene === 'door' ? { x: this.maze.exit.x + 0.5, y: this.maze.exit.y + 0.5 } : null);
     const props = new THREE.Group();
     if (at) props.position.set(at.x, 0, at.y);
     this.root.add(props);
@@ -689,6 +751,39 @@ export class World {
       const n = netCage(0.5);
       props.add(n);
       props.userData.net = n;
+    } else if (c.scene === 'honeyPour' || c.scene === 'honeyStepped') {
+      const puddle = honeyPuddle(HONEY_TRAP.radius);
+      puddle.position.set(c.pool.x - at.x, 0, c.pool.y - at.y);
+      props.add(puddle);
+      props.userData.puddle = puddle;
+      if (c.scene === 'honeyPour') {
+        const bucket = buildItem('honeyBonus').userData.model;
+        bucket.scale.setScalar(1.7);
+        props.add(bucket);
+        const stream = new THREE.Mesh(new THREE.CylinderGeometry(0.027, 0.047, 1, 9), mat('#eba020', { emissive: '#593408' }));
+        stream.visible = false;
+        props.add(stream);
+        props.userData.bucket = bucket;
+        props.userData.stream = stream;
+        puddle.scale.set(0.001, 1, 0.001);
+      }
+    } else if (c.scene === 'glassesFound' || c.scene === 'honeyFound') {
+      const item = buildItem(c.scene === 'glassesFound' ? 'goggles' : 'honeyBonus').userData.model;
+      item.scale.setScalar(1.7);
+      props.add(item);
+      props.userData.reward = item;
+    } else if (c.scene === 'glassesEmpty') {
+      const map = new THREE.Group();
+      map.add(new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.36, 0.018), mat('#f4e1b0')));
+      for (let i = -1; i <= 1; i++) {
+        const line = new THREE.Mesh(new THREE.BoxGeometry(0.43, 0.012, 0.01), mat('#c4ac75'));
+        line.position.set(0, i * 0.1, 0.013);
+        map.add(line);
+      }
+      map.position.set(0.35, 0.6, 0.26);
+      map.rotation.x = -0.65;
+      props.add(map);
+      props.userData.map = map;
     } else if (c.scene === 'door') {
       const confetti = new THREE.Group();
       const colors = ['#ff4d5e', '#ffd23f', '#3b8cff', '#4fd06b', '#ff8fd8'];
@@ -716,8 +811,17 @@ export class World {
   }
 
   endCutsceneProps() {
-    if (this.cutscene?.props) this.root.remove(this.cutscene.props);
-    this.cutscene?.props?.userData.tongue?.removeFromParent();
+    const c = this.cutscene;
+    if (!c) return;
+    this.root.remove(c.props);
+    c.props.userData.tongue?.removeFromParent();
+    if (c.victim) {
+      c.victim.override = null;
+      c.victim.gone = false;
+      if (c.scene === 'shocker' || c.scene === 'potion' || c.scene === 'honeybucket') {
+        c.victim.bear.traverse((m) => m.isMesh && m.material?.emissive && m.material.emissive.set('#000000'));
+      }
+    }
   }
 
   stepCutscene(now, dt) {
@@ -726,12 +830,6 @@ export class World {
     const t = (now - c.start) / c.ms;
     if (t >= 1) {
       this.endCutsceneProps();
-      if (c.victim) {
-        c.victim.override = null;
-        c.victim.gone = false;
-      }
-      if ((c.scene === 'shocker' || c.scene === 'potion' || c.scene === 'honeybucket') && c.victim)
-        c.victim.bear.traverse((m) => m.isMesh && m.material?.emissive && m.material.emissive.set('#000000'));
       this.cutscene = null;
       return null;
     }
@@ -906,6 +1004,63 @@ export class World {
         else o.mode = 'dance';
         break;
       }
+      case 'honeyPour': {
+        const { bucket, stream, puddle } = c.props.userData;
+        const tilt = ease((t - 0.17) / 0.19) * (1 - ease((t - 0.63) / 0.23));
+        const forward = new THREE.Vector3(Math.cos(c.dir), 0, Math.sin(c.dir));
+        bucket.position.set(forward.x * 0.41, 0.49 + 0.2 * tilt, forward.z * 0.41);
+        bucket.quaternion.setFromAxisAngle(new THREE.Vector3(forward.z, 0, -forward.x), tilt * 1.9);
+        stream.visible = t > 0.28 && t < 0.65;
+        if (stream.visible) {
+          const spout = bucket.position.clone().addScaledVector(forward, 0.14);
+          const flow = spout.clone().sub(puddle.position);
+          stream.position.copy(puddle.position).addScaledVector(flow, 0.5);
+          stream.quaternion.setFromUnitVectors(UP, flow.clone().normalize());
+          stream.scale.y = flow.length();
+        }
+        const spread = Math.max(0.001, ease((t - 0.27) / 0.42));
+        puddle.scale.set(spread, 1, spread);
+        o.mode = t > 0.64 ? 'cackle' : 'pour';
+        break;
+      }
+      case 'honeyStepped': {
+        const puddle = c.props.userData.puddle;
+        const stomp = Math.sin(t * Math.PI * 6);
+        const spread = 1 - ease((t - 0.5) / 0.5) * 0.65;
+        puddle.scale.set(spread, 1, spread);
+        o.mode = 'angry';
+        o.y = Math.abs(stomp) * (1 - t) * 0.18;
+        o.roll = stomp * 0.11;
+        if (t > 0.12 && !c.popped.has('honeySplash')) {
+          c.popped.add('honeySplash');
+          this.burst(c.pool.x, c.pool.y, 'honeydrip', 1.5);
+        }
+        break;
+      }
+      case 'glassesFound':
+      case 'honeyFound': {
+        const item = c.props.userData.reward;
+        item.position.y = 1.25 + 0.12 * Math.sin(t * Math.PI * 2);
+        item.rotation.set(-0.15, t * Math.PI * 2, 0);
+        o.mode = 'dance';
+        o.spin = Math.sin(t * Math.PI * 2) * 0.5;
+        o.y = Math.abs(Math.sin(t * Math.PI * 3)) * 0.24;
+        if (t > 0.22 && !c.popped.has('rewardSparkle')) {
+          c.popped.add('rewardSparkle');
+          this.burst(c.at.x, c.at.y, 'sparks', 1);
+        }
+        break;
+      }
+      case 'glassesEmpty': {
+        const map = c.props.userData.map;
+        const stomp = Math.sin(Math.max(0, t - 0.25) * Math.PI * 8);
+        o.mode = t < 0.25 ? 'peek' : 'angry';
+        o.scaleY = 1 - Math.abs(stomp) * 0.09;
+        o.roll = stomp * 0.1;
+        map.rotation.z = stomp * 0.12;
+        map.position.y = 0.65 - ease((t - 0.7) / 0.3) * 0.5;
+        break;
+      }
       case 'ko':
         o.mode = 'ko';
         break;
@@ -984,7 +1139,7 @@ export class World {
       p.g.visible = !p.gone || Boolean(c && c.victim === p);
       p.seen = this.canSee(myId, p, c, state?.phase);
       if (!p.seen) p.g.visible = false;
-      p.stars.visible = s.state === 'stun' || s.state === 'swatter' || s.state === 'shocker' || s.state === 'ko';
+      p.stars.visible = ['frozen', 'stun', 'swatter', 'shocker', 'ko'].includes(s.state);
       p.bees.visible = s.state === 'honey' || Boolean(o && c?.scene === 'honey');
       p.net.visible = s.state === 'net' && !o;
       p.dust.visible = Boolean(p.inFight) && !c;
@@ -1017,11 +1172,8 @@ export class World {
         const kind = s.state === 'skate' ? 'bubbles' : s.stink ? 'stinkpuff' : s.sticky ? 'honeydrip' : 'drops';
         this.burst(p.cur.x, p.cur.y, kind, 0.4);
       }
-      // A honey-soaked bear glows golden until it has dried off.
-      if (Boolean(s.sticky) !== Boolean(p.golden) && !(o && c?.scene === 'shocker')) {
-        p.golden = Boolean(s.sticky);
-        p.bear.traverse((m) => m.isMesh && m.material?.emissive && m.material.emissive.set(p.golden ? '#6a4200' : '#000000'));
-      }
+      if (s.sticky && s.state === 'free' && p.g.visible && !state?.frozen) this.honeyFootprint(p, from);
+      if (!s.sticky) p.honeyPrint = null;
 
       let mode = 'walk';
       let y = 0;
@@ -1043,13 +1195,14 @@ export class World {
       if (s.state === 'tickler') mode = 'dance';
       if (s.state === 'skate') mode = 'skate';
       if (s.state === 'honeybucket') mode = 'eww';
+      if (s.state === 'pourHoney') mode = 'pour';
       if (o) ({ y, mode, spin, scaleY, scale } = o);
       const flip = o?.flip ?? 0;
       const roll = o?.roll ?? 0;
       if (o?.dx) p.g.position.x += o.dx;
       if (o?.hide) p.bear.visible = false;
       // Knocked out means sitting dizzy with stars overhead until the bear gets up again.
-      if (s.state === 'ko' && !(o && c?.scene === 'vacuum')) mode = 'dizzy';
+      if (s.state === 'frozen' || (s.state === 'ko' && !(o && c?.scene === 'vacuum'))) mode = 'dizzy';
 
       if (mode === 'ko') {
         p.bear.rotation.x = -Math.PI / 2;
@@ -1111,7 +1264,10 @@ export class World {
       else if (parts.lid) parts.lid.scale.set(1, 1.3 - 0.8 * f.openT, 1);
       if (parts.door) parts.door.rotation.y = -1.8 * f.openT;
       f.shake = Math.max(0, f.shake - dt * 1.5);
-      if (parts.frame) parts.frame.rotation.z = searching ? 0.5 + Math.sin(time * 9) * 0.1 : parts.frame.rotation.z * 0.85;
+      if (parts.frame) {
+        const angle = searching ? 0.62 + Math.sin(time * 9) * 0.12 : f.open ? 0.23 : 0;
+        parts.frame.rotation.z += (angle - parts.frame.rotation.z) * Math.min(1, dt * 10);
+      }
       if (parts.coats) parts.coats.rotation.y = searching ? Math.sin(time * 12) * 0.6 : 0;
       if (parts.pillow) parts.pillow.position.y = 0.32 + (searching ? Math.abs(Math.sin(time * 10)) * 0.25 : 0);
       if (!parts.frame) f.g.rotation.z = Math.sin(time * 40) * 0.05 * f.shake;
@@ -1132,7 +1288,11 @@ export class World {
       offset = new THREE.Vector3(0, 22, 8);
     } else if (c?.at) {
       target = new THREE.Vector3(c.at.x, 0, c.at.y);
-      offset = c.scene === 'door' ? new THREE.Vector3(0, 4.2 - Math.min(1, (now - c.start) / c.ms) * 1.2, 3.4) : CLOSE;
+      if (c.scene === 'door') offset = new THREE.Vector3(0, 4.2 - Math.min(1, (now - c.start) / c.ms) * 1.2, 3.4);
+      else if (['glassesFound', 'glassesEmpty', 'honeyFound', 'honeyPour', 'honeyStepped'].includes(c.scene)) {
+        target.y = CAM_LOOK_Y;
+        offset = this.chaseOffset(c.at);
+      } else offset = CLOSE;
     }
     this.camTarget.lerp(target, c ? 0.12 : 0.35);
     const want = this.camTarget.clone().add(offset);
@@ -1257,7 +1417,8 @@ export class World {
     const v = new THREE.Vector3();
     for (const p of this.players.values()) {
       const stinky = Boolean(p.s?.stink) && p.s.alive && p.r.id !== this.me;
-      const visible = (p.g.visible && p.s && p.s.alive && (p.r.id !== this.me || Boolean(this.cutscene))) || stinky;
+      const visible =
+        (p.g.visible && p.s && p.s.alive && (p.r.id !== this.me || p.s.state === 'frozen' || Boolean(this.cutscene))) || stinky;
       p.tag.classList.toggle('stinky', stinky && !p.seen);
       p.tag.style.display = visible ? '' : 'none';
       v.set(p.g.position.x, 0.95, p.g.position.z).project(this.camera);
@@ -1297,11 +1458,14 @@ export class World {
     this.doors = new Map();
     this.pipTarget = null;
     this.items.clear();
-    this.traps.clear();
+    this.honeyPuddles.clear();
     this.cutscene = null;
     this.maze = null;
     this.ready = false;
-    for (const f of this.fx) this.scene.remove(f.mesh);
+    for (const f of this.fx) {
+      this.scene.remove(f.mesh);
+      if (f.kind === 'honeyPrint') f.mesh.material.dispose();
+    }
     this.fx = [];
   }
 }
@@ -1495,6 +1659,11 @@ const SCENE_WORDS = {
     [0.25, 'БУХ!'],
     [0.6, 'Хи-хи!'],
   ],
+  glassesFound: [[0.36, 'УРА!']],
+  honeyFound: [[0.32, 'МЁД!']],
+  honeyPour: [[0.66, 'ХИ-ХИ-ХИ!']],
+  honeyStepped: [[0.16, 'ЧВАК!']],
+  glassesEmpty: [[0.47, 'ПУСТО!']],
   banana: [[0.3, 'ВЖИХ!']],
   honey: [[0.2, 'ЧАВК!']],
   net: [[0.3, 'ХВАТЬ!']],

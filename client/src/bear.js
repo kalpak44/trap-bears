@@ -320,10 +320,38 @@ export function animateBear(bear, t, speed, mode = 'walk') {
   if (u.propeller) u.propeller.rotation.y = t * (6 + speed * 20);
   if (u.cape) u.cape.rotation.x = 0.15 + speed * 0.6 + Math.sin(t * 9) * 0.08;
 
-  if (mode === 'panic') {
+  if (mode === 'stance') {
+    u.arms[0].rotation.x = -0.85 + Math.sin(t * 9) * 0.11;
+    u.arms[1].rotation.x = -1.05 - Math.sin(t * 9) * 0.11;
+    u.body.position.y = Math.sin(t * 9) * 0.03;
+    u.body.rotation.x = 0.12;
+  } else if (mode === 'jump' || mode === 'retreat') {
+    u.legs[0].rotation.x = -0.65;
+    u.legs[1].rotation.x = mode === 'jump' ? -1.1 : 0.5;
+    u.arms[0].rotation.x = -1.45;
+    u.arms[1].rotation.x = -0.95;
+    u.body.rotation.x = -0.35;
+  } else if (mode === 'panic') {
     u.arms[0].rotation.z = -2.6 + Math.sin(t * 20) * 0.3;
     u.arms[1].rotation.z = 2.6 - Math.sin(t * 20) * 0.3;
     u.head.rotation.z = Math.sin(t * 10) * 0.15;
+  } else if (mode === 'cackle') {
+    const laugh = Math.sin(t * 21);
+    u.arms[0].rotation.x = -1.65 + laugh * 0.16;
+    u.arms[1].rotation.x = -1.65 - laugh * 0.16;
+    u.body.position.y = Math.abs(laugh) * 0.1;
+    u.body.rotation.x = -0.3 + laugh * 0.12;
+    u.head.rotation.z = laugh * 0.11;
+  } else if (mode === 'angry') {
+    const stomp = Math.sin(t * 19);
+    u.legs[0].rotation.x = Math.min(0, stomp) * 0.65;
+    u.legs[1].rotation.x = -Math.max(0, stomp) * 0.65;
+    u.arms[0].rotation.x = -1.65 + stomp * 0.35;
+    u.arms[1].rotation.x = -1.65 - stomp * 0.35;
+    u.arms[0].rotation.z = -0.38;
+    u.arms[1].rotation.z = 0.38;
+    u.body.rotation.x = 0.25;
+    u.head.rotation.z = stomp * 0.1;
   } else if (mode === 'wiggle') {
     u.body.rotation.z = Math.sin(t * 14) * 0.15;
     u.arms[0].rotation.z = -1.2;
