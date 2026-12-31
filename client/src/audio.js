@@ -156,6 +156,22 @@ const SFX = {
     noise(c, o, { dur: 0.26, freq: 570, sweep: 1850, vol: 0.32, q: 0.55 });
     tone(c, o, { from: 330, to: 150, dur: 0.16, vol: 0.12 });
   },
+  magicShot: (c, o) => {
+    tone(c, o, { type: 'sine', from: 360, to: 1500, dur: 0.19, vol: 0.22 });
+    noise(c, o, { dur: 0.23, freq: 2100, sweep: 620, vol: 0.25 });
+  },
+  magicHit: (c, o) => {
+    tone(c, o, { type: 'triangle', from: 620, to: 110, dur: 0.2, vol: 0.27 });
+    noise(c, o, { dur: 0.12, freq: 1500, vol: 0.22 });
+  },
+  iceCast: (c, o) => {
+    noise(c, o, { dur: 0.23, freq: 1100, sweep: 4700, vol: 0.2, q: 1.4 });
+    tone(c, o, { type: 'sine', from: 1700, to: 1100, dur: 0.25, vol: 0.14 });
+  },
+  iceHit: (c, o) => {
+    noise(c, o, { dur: 0.14, freq: 4200, sweep: 1700, vol: 0.35, q: 1.1 });
+    tone(c, o, { type: 'triangle', from: 1800, to: 1050, dur: 0.22, vol: 0.14 });
+  },
   land: (c, o) => {
     noise(c, o, { dur: 0.11, freq: 390, vol: 0.27, q: 0.6 });
     tone(c, o, { from: 115, to: 55, dur: 0.14, vol: 0.24 });

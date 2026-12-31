@@ -22,8 +22,9 @@ Any bear that touches a skeleton freezes until the same countdown ends.
 Fights last up to 45 seconds. The first bear to score five points wins, or the higher score wins at the
 end of the timer. The loser freezes for 30 seconds with stars and a countdown above their head.
 The stick walks, jumps and crouches, A punches, B kicks and 🛡 blocks. Combos include ↓+A for an uppercut, A in the air for a belly flop,
-B while running toward the opponent for a charge, three landed punches for a flurry, and A A B for a spinning kick.
-Move away from the opponent and press B to backstep.
+B while running toward the opponent for a charge, and three landed punches for a flurry. A A B performs a spinning kick even
+if the punches miss. ↓+B launches a magic orb that can be blocked or jumped over. Back+A briefly freezes a nearby opponent,
+and back+B backsteps.
 
 ## Develop
 

@@ -24,6 +24,7 @@ const TABS = [
   { slot: 'extra', label: 'Штучки', icon: '🎀' },
 ];
 const REASONS = { last: 'Остался последним!', exit: 'Первым добежал до выхода!', time: 'Был ближе всех к выходу!' };
+const DUEL_HIT_SFX = { punch: 'bonk', flop: 'splat', orb: 'magicHit', ice: 'iceHit' };
 const SCENE_SFX = {
   glassesFound: 'pickup',
   honeyFound: 'pickup',
@@ -612,7 +613,7 @@ function onEvent(e) {
     case 'hit':
       if (e.by === app.me || e.to === app.me) {
         fightScene.onEvent(e, app.me);
-        audio.sfx(e.crit ? 'crit' : e.move === 'punch' ? 'bonk' : e.move === 'flop' ? 'splat' : 'slap');
+        audio.sfx(e.crit ? 'crit' : (DUEL_HIT_SFX[e.move] ?? 'slap'));
       }
       break;
     case 'blocked':

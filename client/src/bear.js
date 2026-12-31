@@ -320,7 +320,21 @@ export function animateBear(bear, t, speed, mode = 'walk') {
   if (u.propeller) u.propeller.rotation.y = t * (6 + speed * 20);
   if (u.cape) u.cape.rotation.x = 0.15 + speed * 0.6 + Math.sin(t * 9) * 0.08;
 
-  if (mode === 'stance') {
+  if (mode === 'orb' || mode === 'ice') {
+    u.arms[0].rotation.x = mode === 'orb' ? -1.6 : -1.16;
+    u.arms[1].rotation.x = -1.75;
+    u.arms[0].rotation.z = mode === 'orb' ? 0.28 : -0.75;
+    u.arms[1].rotation.z = mode === 'orb' ? -0.28 : 0.75;
+    u.body.rotation.x = mode === 'orb' ? 0.28 : 0.15;
+    u.legs[0].rotation.x = -0.29;
+    u.legs[1].rotation.x = 0.22;
+  } else if (mode === 'icebound') {
+    u.arms[0].rotation.z = -0.95;
+    u.arms[1].rotation.z = 0.95;
+    u.arms[0].rotation.x = -0.48;
+    u.arms[1].rotation.x = -0.48;
+    u.body.rotation.x = -0.1;
+  } else if (mode === 'stance') {
     u.arms[0].rotation.x = -0.85 + Math.sin(t * 9) * 0.11;
     u.arms[1].rotation.x = -1.05 - Math.sin(t * 9) * 0.11;
     u.body.position.y = Math.sin(t * 9) * 0.03;

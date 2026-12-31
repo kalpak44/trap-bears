@@ -1099,14 +1099,21 @@ body.in-fight .room-label {
   bottom: calc(6px + var(--safe-b));
   left: 50%;
   transform: translateX(-50%);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  width: min(91vw, 650px);
+  gap: 2px 12px;
   font-size: 11px;
-  white-space: nowrap;
   color: var(--white);
   text-shadow:
     0 1px 0 var(--ink),
     1px 0 0 var(--ink),
     -1px 0 0 var(--ink);
   opacity: 0.85;
+}
+.f-hint span {
+  white-space: nowrap;
 }
 .f-banner.combo {
   font-size: 9vmin;

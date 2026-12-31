@@ -99,16 +99,20 @@ export const FIGHT = {
   blockedStunMs: 180,
   critChance: 0.1,
   backstepSpeed: 6.5,
+  whirlSpeed: 2.8,
+  orb: { speed: 5.3, height: 0.78, radius: 0.27, dodgeHeight: 0.64 },
   moves: {
     backstep: { startup: 0, active: 150, recovery: 140 },
     punch: { startup: 110, active: 100, recovery: 160, range: 1.0, hitstun: 320, knockback: 2.5 },
     kick: { startup: 170, active: 120, recovery: 255, range: 1.3, hitstun: 430, knockback: 3.5 },
     airkick: { startup: 90, active: 260, recovery: 120, range: 1.2, hitstun: 450, knockback: 4 },
-    // Combos: ↓+A, A in the air, B while running at the foe, and A A B after two landed punches.
+    // Directional attacks and the A A B spin kick.
     uppercut: { startup: 120, active: 120, recovery: 300, range: 1.0, hitstun: 600, knockback: 1.5, launch: 7 },
     flop: { startup: 60, active: 600, recovery: 250, range: 1.1, hitstun: 650, knockback: 2.5 },
     tackle: { startup: 80, active: 265, recovery: 235, range: 1.0, hitstun: 450, knockback: 4.5 },
     whirl: { startup: 150, active: 300, recovery: 350, range: 1.4, hitstun: 700, knockback: 6, launch: 4 },
+    orb: { startup: 270, active: 100, recovery: 380, hitstun: 450, knockback: 2.9 },
+    ice: { startup: 220, active: 110, recovery: 440, range: 1.5, hitstun: 1350, knockback: 0 },
   },
   comboWindowMs: 1_200,
   tackleSpeed: 6,

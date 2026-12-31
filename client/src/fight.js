@@ -3,6 +3,18 @@ import { buildBear, animateBear, mat } from './bear.js';
 import { stars } from './props.js';
 import { FIGHT, TICK_MS } from '../../shared/constants.js';
 
+const ORB_CORE = new THREE.IcosahedronGeometry(0.18, 1);
+const ORB_SHELL = new THREE.IcosahedronGeometry(0.27, 0);
+const ORB_LIGHT = new THREE.MeshBasicMaterial({ color: '#fff3ff' });
+const ORB_GLOW = new THREE.MeshBasicMaterial({ color: '#c95bff', transparent: true, opacity: 0.62, wireframe: true });
+const ORB_TRAIL = new THREE.MeshBasicMaterial({ color: '#b644fb', transparent: true, opacity: 0.32 });
+const ICE_BLOCK = new THREE.BoxGeometry(1.02, 1.65, 0.9);
+const ICE_EDGES = new THREE.EdgesGeometry(ICE_BLOCK);
+const ICE_SHELL = new THREE.MeshBasicMaterial({ color: '#86e6ff', transparent: true, opacity: 0.22, depthWrite: false });
+const ICE_RIMS = new THREE.LineBasicMaterial({ color: '#bdf7ff' });
+const SPIN_ARC = new THREE.TorusGeometry(0.74, 0.055, 5, 28, Math.PI * 1.48);
+const SPIN_PAINT = new THREE.MeshBasicMaterial({ color: '#ffcf65', transparent: true, opacity: 0.88 });
+
 // The bonk fight: a sunny side-view arena, your bear always on the left.
 export class FightScene {
   constructor(renderer) {
@@ -48,6 +60,7 @@ export class FightScene {
     this.left = null;
     this.right = null;
     this.pops = document.getElementById('f-pops');
+    this.orbs = new Map();
   }
 
   start(meLook, foeLook, meName, foeName, iAmA) {
@@ -70,6 +83,7 @@ export class FightScene {
     this.camZoom = 6.2;
     this.last = null;
     this.pops.replaceChildren();
+    this.drawOrbs([], 0, 0);
     for (const b of this.bits ?? []) {
       this.scene.remove(b.m);
       b.m.material.dispose();
@@ -111,6 +125,16 @@ export class FightScene {
     shield.position.y = 0.9;
     shield.visible = false;
     root.add(shield);
+    const ice = new THREE.Mesh(ICE_BLOCK, ICE_SHELL);
+    ice.add(new THREE.LineSegments(ICE_EDGES, ICE_RIMS));
+    ice.position.y = 0.82;
+    ice.rotation.y = side * 0.15;
+    ice.visible = false;
+    root.add(ice);
+    const arc = new THREE.Mesh(SPIN_ARC, SPIN_PAINT);
+    arc.position.y = 0.72;
+    arc.visible = false;
+    root.add(arc);
     const shadow = new THREE.Mesh(
       new THREE.CircleGeometry(0.45, 16),
       new THREE.MeshBasicMaterial({ color: '#000000', transparent: true, opacity: 0.25 }),
@@ -119,7 +143,7 @@ export class FightScene {
     shadow.position.y = 0.01;
     this.scene.add(shadow);
     this.scene.add(root);
-    return { root, bear, stars: s, shield, shadow, side, stride: 0, gait: 0, foot: 0, idleSince: performance.now() };
+    return { root, bear, stars: s, shield, ice, arc, shadow, side, stride: 0, gait: 0, foot: 0, idleSince: performance.now() };
   }
 
   // Hits squash the victim like jelly, shake the camera and spray stars. A super hit briefly slows the animation.
@@ -129,27 +153,23 @@ export class FightScene {
     if (e.kind === 'hit') {
       const victim = mine(e.to) ? this.left : this.right;
       const attacker = mine(e.by) ? this.left : this.right;
-      const word = e.crit
-        ? 'СУПЕР!'
-        : e.move === 'airkick'
-          ? 'ВЖУХ!'
-          : e.move === 'kick'
-            ? 'БУМ!'
-            : pick(['БАЦ!', 'ХРЯСЬ!', 'ТЮК!', 'БДЫЩ!']);
+      const word = IMPACT_WORDS[e.move] ?? (e.crit ? 'СУПЕР!' : pick(['БАЦ!', 'ХРЯСЬ!', 'ТЮК!', 'БДЫЩ!']));
       this.pop(`${word} +${e.points}`, victim, e.crit ? 'crit' : '');
-      if (e.combo) {
-        this.banner(`${e.combo.toUpperCase()}!`, 1100, 'combo');
-        this.shake = Math.max(this.shake ?? 0, 0.3);
-        this.spray(victim, 'stars', 16);
-        victim.launch = 1;
-        this.onCombo?.();
-      }
-      victim.squash = 1;
+      const special = e.combo ?? (e.move === 'ice' ? 'Ледяное касание' : e.move === 'orb' ? 'Магический шар' : null);
+      if (special) this.banner(`${special.toUpperCase()}!`, 900, 'combo');
+      if (e.combo) this.onCombo?.();
       victim.idleSince = performance.now();
       attacker.idleSince = performance.now();
       this.shake = Math.max(this.shake, e.crit ? 0.35 : e.move === 'punch' ? 0.12 : 0.22);
-      this.spray(victim, 'stars', e.crit ? 18 : 9);
-      if (e.move !== 'punch' || e.crit) victim.launch = 1;
+      if (e.move === 'ice') {
+        victim.launch = 0;
+        victim.squash = 0;
+        this.spray(victim, 'ice', 16);
+      } else {
+        victim.squash = 1;
+        if (e.move !== 'punch' || e.crit) victim.launch = 1;
+        this.spray(victim, e.move === 'orb' ? 'magic' : 'stars', e.combo || e.crit ? 18 : 9);
+      }
       if (e.crit) {
         this.slowUntil = performance.now() + 160;
         this.flash();
@@ -161,6 +181,37 @@ export class FightScene {
       this.shake = Math.max(this.shake, 0.06);
       this.spray(blocker, 'stars', 5);
       this.say(blocker, pick(DODGE), 0.65);
+    }
+  }
+
+  drawOrbs(list, sinceSnapshot, time) {
+    const active = new Set();
+    for (const [id, x, direction] of list) {
+      active.add(id);
+      let orb = this.orbs.get(id);
+      if (!orb) {
+        orb = new THREE.Group();
+        const shell = new THREE.Mesh(ORB_SHELL, ORB_GLOW);
+        orb.add(new THREE.Mesh(ORB_CORE, ORB_LIGHT), shell);
+        orb.userData.shell = shell;
+        for (let i = 1; i <= 3; i++) {
+          const trail = new THREE.Mesh(ORB_CORE, ORB_TRAIL);
+          trail.position.x = -direction * this.mirror * i * 0.17;
+          trail.scale.setScalar(1 - i * 0.21);
+          orb.add(trail);
+        }
+        this.orbs.set(id, orb);
+        this.scene.add(orb);
+      }
+      const extrapolated = x + (direction * FIGHT.orb.speed * sinceSnapshot) / 1000;
+      orb.position.set(extrapolated * this.mirror, FIGHT.orb.height, 0.14);
+      orb.userData.shell.rotation.set(time * 8, time * 10, time * 6);
+      orb.userData.shell.scale.setScalar(1 + Math.sin(time * 24) * 0.16);
+    }
+    for (const [id, orb] of this.orbs) {
+      if (active.has(id)) continue;
+      this.scene.remove(orb);
+      this.orbs.delete(id);
     }
   }
 
@@ -293,14 +344,16 @@ export class FightScene {
       if (move && !f.cued && at >= move.startup) {
         f.cued = true;
         this.onSound?.(MOVE_SOUNDS[s.act] ?? 'whiff', s.act === 'punch' ? 0.55 : 0.9);
-        if (s.act === 'backstep' || s.act === 'tackle') this.spray(f, 'dust', 6, 0.08);
+        if (s.act === 'backstep' || s.act === 'tackle' || s.act === 'whirl') this.spray(f, 'dust', 6, 0.08);
+        if (s.act === 'ice') this.spray(f, 'ice', 9, 0.47);
         if (BRAG[s.act]) this.say(f, BRAG[s.act], 0.75);
       }
       f.lastMove = s.act;
       f.lastMoveAt = s.at;
 
       let mode = POSES[s.act] ?? s.act ?? 'stance';
-      if (s.st) mode = 'hurt';
+      if (s.ice) mode = 'icebound';
+      else if (s.st) mode = 'hurt';
       else if (s.bl) mode = 'block';
       else if (s.cr) mode = 'crouch';
       else if (s.y > 0 && !move) mode = 'jump';
@@ -333,7 +386,7 @@ export class FightScene {
         u.body.position.y += f.gait * (0.03 + Math.abs(Math.sin(f.stride)) * 0.12);
         u.body.rotation.x += Math.sign(step) * f.gait * 0.22;
       }
-      const posing = move && !s.st && !ending;
+      const posing = Boolean(move) && !s.st && !ending;
       const power = posing
         ? ramp(at, 0, move.startup + 45) * (1 - ramp(at, move.startup + move.active * 0.6, move.startup + move.active + move.recovery))
         : 0;
@@ -359,13 +412,19 @@ export class FightScene {
       f.root.position.y = f.baseY + (f.launch > 0 ? air : 0);
       f.root.rotation.z = -f.launch * facing * Math.PI * 2 * (1 - f.launch) + spinZ;
       f.bear.rotation.y = facing * Math.PI * (0.44 + power * 0.06);
-      if (posing && s.act === 'whirl') f.bear.rotation.y += facing * ramp(at, 0, move.startup + move.active) * Math.PI * 2;
+      f.arc.visible = posing && s.act === 'whirl' && at >= move.startup && at <= move.startup + move.active;
+      if (posing && s.act === 'whirl') {
+        const angle = facing * ramp(at, 0, move.startup + move.active) * Math.PI * 2;
+        f.bear.rotation.y += angle;
+        f.arc.rotation.set(-Math.PI / 2 + 0.25, 0, -angle);
+      }
+      f.ice.visible = Boolean(s.ice) && !ending;
       if (posing && s.act === 'flop') f.bear.rotation.x = power * 1.25;
       else f.bear.rotation.x = 0;
       const crouch = (s.cr ? 0.75 : 1) - f.landing * 0.15;
       f.bear.scale.set(0.75 * (1 + wobble), 0.75 * crouch * (1 - wobble), 0.75 * (1 + wobble));
       f.shadow.scale.setScalar(1 - Math.min(0.6, f.root.position.y * 0.3));
-      f.stars.visible = s.st || mode === 'dizzy';
+      f.stars.visible = (s.st && !s.ice) || mode === 'dizzy';
       for (const [i, st] of f.stars.children.entries()) {
         const a = t * 5 + (i / 3) * Math.PI * 2;
         st.position.set(Math.cos(a) * 0.4, 0, Math.sin(a) * 0.4);
@@ -373,6 +432,7 @@ export class FightScene {
       f.shield.visible = s.bl;
       f.shield.scale.setScalar(1 + Math.sin(t * 20) * 0.04);
     }
+    this.drawOrbs(ending ? [] : fight.orbs, sinceSnapshot, t);
     this.stepBits(sdt);
 
     // Camera: a shake that dies away, pushed in a little while time is slowed.
@@ -409,7 +469,18 @@ const HURT = ['Ой!', 'Ай-ай-ай!', 'Ой-ой-ой-ой!'];
 const BRAG = { uppercut: 'Получай!', flop: 'Уиииии!', tackle: 'Вот тебе!', whirl: 'Получай!' };
 const POSES = { whirl: 'kick', backstep: 'retreat' };
 const LUNGES = { punch: 0.31, kick: 0.21, airkick: 0.21, uppercut: 0.22, tackle: 0.2, backstep: -0.21 };
-const MOVE_SOUNDS = { kick: 'swing', airkick: 'swing', uppercut: 'swing', whirl: 'swing', tackle: 'rush', backstep: 'skid', flop: 'rush' };
+const MOVE_SOUNDS = {
+  kick: 'swing',
+  airkick: 'swing',
+  uppercut: 'swing',
+  whirl: 'rush',
+  tackle: 'rush',
+  backstep: 'skid',
+  flop: 'rush',
+  orb: 'magicShot',
+  ice: 'iceCast',
+};
+const IMPACT_WORDS = { airkick: 'ВЖУХ!', kick: 'БУМ!', ice: 'ХРУСТЬ!', orb: 'ПУФ!' };
 const ramp = (value, from, to) => THREE.MathUtils.smoothstep(value, from, to);
 const DODGE = ['Мимо!', 'Не попал!'];
 const TAUNT = ['Ну давай!', 'Скучно-о-о…'];
@@ -417,6 +488,24 @@ const WIN = ['Я чемпион!'];
 const TEASES = ['wave', 'scratch', 'dance'];
 
 const SPRAY = {
+  ice: {
+    geo: new THREE.OctahedronGeometry(0.07),
+    colors: ['#78ddff', '#e7fdff', '#a8a8ff'],
+    speed: 2,
+    up: 1,
+    life: 0.72,
+    gravity: 3.8,
+    glow: '#246077',
+  },
+  magic: {
+    geo: new THREE.IcosahedronGeometry(0.06),
+    colors: ['#f8e5ff', '#d657ff', '#9460ff'],
+    speed: 3.3,
+    up: 1.3,
+    life: 0.55,
+    gravity: 2.4,
+    glow: '#70348a',
+  },
   dust: {
     geo: new THREE.DodecahedronGeometry(0.075, 0),
     colors: ['#f5dfb9', '#ffedca'],

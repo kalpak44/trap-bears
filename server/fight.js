@@ -18,6 +18,8 @@ export function createFight(id, a, b, g) {
     buffer: null,
     chain: [],
     stunUntil: 0,
+    iceUntil: 0,
+    punchStarts: [],
     score: 0,
   });
   return {
@@ -26,6 +28,8 @@ export function createFight(id, a, b, g) {
     b: b.id,
     startedAt: g,
     endsAt: g + FIGHT.durationMs,
+    orbs: [],
+    nextOrb: 0,
     f: { [a.id]: fighter(-FIGHT.startGap / 2, 1), [b.id]: fighter(FIGHT.startGap / 2, -1) },
   };
 }
@@ -51,14 +55,17 @@ export function stepFight(fight, players, presses, g, dt, rand) {
     if (free && !f.block && !f.crouch) f.x += input.mx * FIGHT.walkSpeed * s;
     if (free && grounded && !f.block && input.my < -FIGHT.stickThreshold) f.vy = FIGHT.jumpSpeed;
     // A press during recovery or hitstun is held briefly, so mashing never drops a hit.
-    if (press.kick) f.buffer = { kind: 'kick', at: g };
-    else if (press.punch) f.buffer = { kind: 'punch', at: g };
+    if (press.kick || press.punch) f.buffer = { kind: press.kick ? 'kick' : 'punch', mx: input.mx, my: input.my, at: g };
     if (f.buffer && g - f.buffer.at > FIGHT.bufferMs) f.buffer = null;
     if (g >= f.stunUntil && !f.act && !f.block && f.buffer) {
-      const kind = chooseMove(f, input, grounded, g);
+      f.punchStarts = f.punchStarts.filter((at) => g - at <= FIGHT.comboWindowMs);
+      const kind = chooseMove(f, grounded);
+      if (kind === 'punch') f.punchStarts.push(g);
+      else f.punchStarts = [];
       f.act = { kind, t0: g, hit: false };
       if (kind === 'tackle') f.vx = f.facing * FIGHT.tackleSpeed;
       if (kind === 'backstep') f.vx = -f.facing * FIGHT.backstepSpeed;
+      if (kind === 'whirl') f.vx = f.facing * FIGHT.whirlSpeed;
       if (kind === 'flop') f.vy = -FIGHT.flopSpeed;
       f.buffer = null;
     }
@@ -93,35 +100,61 @@ export function stepFight(fight, players, presses, g, dt, rand) {
     const m = MOVES[f.act.kind];
     const since = g - f.act.t0;
     if (since < m.startup || since > m.startup + m.active) continue;
-    const reach = (t.x - f.x) * f.facing;
-    if (reach < 0 || reach > m.range) continue;
-    // Punches fly over a crouching bear; ground kicks pass under one in the air.
-    if (f.act.kind === 'punch' && t.crouch) continue;
-    if ((f.act.kind === 'kick' || f.act.kind === 'tackle') && t.y > FIGHT.airDodge) continue;
-    f.act.hit = true;
-    if (t.block) {
-      t.vx = f.facing * FIGHT.blockPush;
-      f.stunUntil = g + FIGHT.blockedStunMs;
-      out.push({ kind: 'blocked', by: foe, to: me });
+    if (f.act.kind === 'orb') {
+      f.act.hit = true;
+      fight.orbs.push({ id: ++fight.nextOrb, owner: me, target: foe, x: f.x + f.facing * 0.4, dir: f.facing });
       continue;
     }
-    const crit = rand() < FIGHT.critChance;
-    t.vx = f.facing * m.knockback * (crit ? 1.6 : 1);
-    if (m.launch) t.vy = m.launch;
-    t.stunUntil = g + m.hitstun;
-    t.act = null;
-    t.chain = [];
-    // Three punches landed in a row make the third a flurry.
-    f.chain = f.chain.filter((c) => g - c.at <= FIGHT.comboWindowMs);
-    const flurry = f.act.kind === 'punch' && f.chain.length >= 2 && f.chain.slice(-2).every((c) => c.kind === 'punch');
-    f.chain.push({ kind: f.act.kind, at: g });
-    const combo = COMBO_NAMES[f.act.kind] ?? (flurry ? 'Лапки-тарахтелки' : null);
-    if (flurry) f.chain = [];
-    const points = combo ? 2 : 1;
-    f.score += points;
-    out.push({ kind: 'hit', by: me, to: foe, move: f.act.kind, points, crit, combo });
+    const reach = (t.x - f.x) * f.facing;
+    if (reach < 0 || reach > m.range) continue;
+    // Punches fly over a crouching bear; low attacks pass under a jumping bear.
+    if (f.act.kind === 'punch' && t.crouch) continue;
+    if (['kick', 'tackle', 'ice'].includes(f.act.kind) && t.y > FIGHT.airDodge) continue;
+    f.act.hit = true;
+    out.push(landHit(fight, me, foe, f.act.kind, f.facing, g, rand));
   }
+
+  fight.orbs = fight.orbs.filter((orb) => {
+    const target = fight.f[orb.target];
+    const nextX = orb.x + orb.dir * FIGHT.orb.speed * s;
+    const { radius, dodgeHeight } = FIGHT.orb;
+    if (target.y <= dodgeHeight && target.x >= Math.min(orb.x, nextX) - radius && target.x <= Math.max(orb.x, nextX) + radius) {
+      out.push(landHit(fight, orb.owner, orb.target, 'orb', orb.dir, g, rand));
+      return false;
+    }
+    orb.x = nextX;
+    return Math.abs(nextX) <= FIGHT.arena + radius;
+  });
   return out;
+}
+
+function landHit(fight, me, foe, kind, direction, g, rand) {
+  const attacker = fight.f[me];
+  const target = fight.f[foe];
+  const move = MOVES[kind];
+  if (target.block) {
+    target.vx = direction * FIGHT.blockPush;
+    target.stunUntil = g + FIGHT.blockedStunMs;
+    return { kind: 'blocked', by: foe, to: me, move: kind };
+  }
+
+  const crit = kind !== 'ice' && rand() < FIGHT.critChance;
+  target.vx = direction * move.knockback * (crit ? 1.6 : 1);
+  if (move.launch) target.vy = move.launch;
+  if (kind === 'ice') target.iceUntil = g + move.hitstun;
+  target.stunUntil = Math.max(target.iceUntil, g + move.hitstun);
+  target.act = null;
+  target.chain = [];
+  target.punchStarts = [];
+  // Three punches landed in a row make the third a flurry.
+  attacker.chain = attacker.chain.filter((hit) => g - hit.at <= FIGHT.comboWindowMs);
+  const flurry = kind === 'punch' && attacker.chain.length >= 2 && attacker.chain.slice(-2).every((hit) => hit.kind === 'punch');
+  attacker.chain.push({ kind, at: g });
+  const combo = COMBO_NAMES[kind] ?? (flurry ? 'Лапки-тарахтелки' : null);
+  if (flurry) attacker.chain = [];
+  const points = combo ? 2 : 1;
+  attacker.score += points;
+  return { kind: 'hit', by: me, to: foe, move: kind, points, crit, combo };
 }
 
 function botControls(fighter, foe, g) {
@@ -141,21 +174,23 @@ function botControls(fighter, foe, g) {
 const COMBO_NAMES = { uppercut: 'Апперкот', flop: 'Плюх', tackle: 'Таран', whirl: 'Медвежий вихрь' };
 
 // Which move a press becomes depends on what the bear is doing when it fires.
-function chooseMove(f, input, grounded, g) {
-  const press = f.buffer.kind;
+function chooseMove(f, grounded) {
+  const { kind: press, mx, my } = f.buffer;
+  const backward = mx * f.facing < -0.7;
   if (press === 'punch') {
     if (!grounded) return 'flop';
-    if (input.my > FIGHT.stickThreshold) return 'uppercut';
+    if (my > FIGHT.stickThreshold) return 'uppercut';
+    if (backward) return 'ice';
     return 'punch';
   }
   if (!grounded) return 'airkick';
-  if (input.mx * f.facing < -0.7) return 'backstep';
-  const recent = f.chain.filter((c) => g - c.at <= FIGHT.comboWindowMs);
-  if (recent.length >= 2 && recent.slice(-2).every((c) => c.kind === 'punch')) {
+  if (my > FIGHT.stickThreshold) return 'orb';
+  if (backward) return 'backstep';
+  if (f.punchStarts.length >= 2) {
     f.chain = [];
     return 'whirl';
   }
-  if (Math.abs(input.mx) > 0.7 && Math.sign(input.mx) === f.facing) return 'tackle';
+  if (mx * f.facing > 0.7) return 'tackle';
   return 'kick';
 }
 
@@ -175,12 +210,14 @@ export function fightView(fight, g) {
       cr: f.crouch,
       bl: f.block,
       st: g < f.stunUntil,
+      ice: g < f.iceUntil,
       score: f.score,
       act: f.act?.kind ?? null,
       at: f.act ? g - f.act.t0 : 0,
     };
   }
-  return { id: fight.id, a: fight.a, b: fight.b, left: Math.max(0, fight.endsAt - g), s };
+  const orbs = fight.orbs.map(({ id, x, dir }) => [id, round(x), dir]);
+  return { id: fight.id, a: fight.a, b: fight.b, left: Math.max(0, fight.endsAt - g), orbs, s };
 }
 
 function round(n) {
