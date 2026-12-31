@@ -13,6 +13,7 @@ import {
   FIGHT,
   HONEY_TRAP,
   DOOR_SHOCK,
+  BED_SPRING,
   PLAYER,
   DISCONNECT_GRACE_MS,
 } from '../shared/constants.js';
@@ -61,7 +62,7 @@ test('the game needs two ready bears and starts after a countdown', () => {
   assert.equal(room.join('token-new-xxxxx', 'Nope').error, 'Игра уже идёт');
 });
 
-test('a round hides one key per house, two pairs of glasses, four honey buckets and four batteries', () => {
+test('a round hides one key per house and the exact number of each bonus', () => {
   const { room, start, advance, p } = setup(2);
   start();
   assert.deepEqual([p(0).slot, p(1).slot], [0, 3]);
@@ -79,6 +80,12 @@ test('a round hides one key per house, two pairs of glasses, four honey buckets 
   assert.equal(keySlots.size, KEYS_NEEDED);
   const loot = [...room.furniture.values()].flatMap((f) => f.items.map((item) => item.type));
   assert.deepEqual(loot.filter((type) => type !== 'key').sort(), [
+    'bedSpring',
+    'bedSpring',
+    'bedSpring',
+    'bedSpring',
+    'bedSpring',
+    'bedSpring',
     'doorBattery',
     'doorBattery',
     'doorBattery',
@@ -320,6 +327,89 @@ test('other bears that touch an electrified skeleton freeze only until its count
   assert.equal(other.state, 'free');
   const thawed = sent.findLast(({ msg }) => msg.t === 'state').msg;
   assert.ok(thawed.players.every((player) => !player.electrified));
+});
+
+test('a spring is collected with a cutscene and can only be used in an empty bed', () => {
+  const { room, start, advance, p, sent } = setup(2);
+  start();
+  const bear = p(0);
+  const piece = [...room.furniture.values()].find((f) => f.items.some((item) => item.type === 'bedSpring'));
+  bear.x = piece.x;
+  bear.y = piece.y;
+  room.handle(bear.id, { t: 'input', b: 1 });
+  advance(FURNITURE_RULES.searchMs + 100);
+  assert.deepEqual(bear.inv, [{ type: 'bedSpring', uses: 1 }]);
+  assert.equal(room.cutscene.kind, 'springFound');
+  assert.equal(room.cutscene.victim, bear.id);
+  advance(room.cutscene.ms + 100);
+
+  bear.x = 1.5;
+  bear.y = 1.5;
+  room.handle(bear.id, { t: 'input', a: 1 });
+  advance(50);
+  assert.equal(bear.inv.length, 1);
+  assert.ok(sent.findLast(({ id, msg }) => id === bear.id && msg.t === 'state').msg.ev.some((e) => e.kind === 'needbed'));
+
+  const bed = [...room.furniture.values()].find((f) => f.kind === 'bed' && f.zone === 0);
+  bed.items = [{ type: 'key' }];
+  bear.x = bed.x;
+  bear.y = bed.y;
+  room.handle(bear.id, { t: 'input', a: 2 });
+  advance(50);
+  assert.equal(bear.inv.length, 1);
+  assert.equal(bed.rig, null);
+  assert.deepEqual(bed.items, [{ type: 'key' }]);
+  assert.ok(sent.findLast(({ id, msg }) => id === bear.id && msg.t === 'state').msg.ev.some((e) => e.kind === 'bedOccupied'));
+
+  room.handle(bear.id, { t: 'input', a: 2, b: 2 });
+  advance(FURNITURE_RULES.searchMs + 100);
+  assert.equal(bear.keys, 1);
+  room.handle(bear.id, { t: 'input', a: 3, b: 2 });
+  advance(50);
+  assert.deepEqual(bear.inv, []);
+  assert.deepEqual(bed.rig, { type: 'bedSpring', owner: bear.id });
+  assert.equal(room.furnitureFor(bear).find(([id]) => id === bed.id)[5], true);
+  assert.equal(room.furnitureFor(p(1)).find(([id]) => id === bed.id)[5], false);
+});
+
+test('one spring launches the next bear to search the bed and freezes it for 15 seconds after the scene', () => {
+  for (const victimIndex of [0, 1]) {
+    const { room, start, advance, p, sent } = setup(2);
+    start();
+    const [owner, other] = [p(0), p(1)];
+    const victim = p(victimIndex);
+    const bed = [...room.furniture.values()].find((f) => f.kind === 'bed' && f.zone === 0 && !f.items.length);
+    owner.x = bed.x;
+    owner.y = bed.y;
+    owner.inv = [{ type: 'bedSpring', uses: 1 }];
+    room.handle(owner.id, { t: 'input', a: 1 });
+    advance(50);
+    if (victim === other) {
+      owner.x = 1.5;
+      owner.y = 1.5;
+      other.x = bed.x;
+      other.y = bed.y;
+    }
+    room.handle(victim.id, { t: 'input', a: 1, b: 1 });
+    advance(FURNITURE_RULES.searchMs + 100);
+    assert.deepEqual(owner.inv, []);
+    assert.equal(bed.rig, null);
+    assert.equal(room.cutscene.kind, 'bedSpringFlight');
+    assert.equal(room.cutscene.victim, victim.id);
+    assert.equal(victim.state, 'frozen');
+    assert.equal(victim.stateUntil - room.g, BED_SPRING.freezeMs);
+    assert.ok(![...room.items.values()].some((item) => item.type === 'bedSpring'));
+    const audience = sent.filter(({ msg }) => msg.t === 'state' && msg.ev.some((e) => e.scene === 'bedSpringFlight')).map(({ id }) => id);
+    assert.deepEqual(audience, [owner.id, other.id]);
+
+    advance(room.cutscene.ms);
+    const remaining = victim.stateUntil - room.g;
+    assert.ok(remaining >= 14_900);
+    advance(remaining - 50);
+    assert.equal(victim.state, 'frozen');
+    advance(50);
+    assert.equal(victim.state, 'free');
+  }
 });
 
 test('finding glasses after all four keys are held plays the empty map cutscene without granting a hint', () => {

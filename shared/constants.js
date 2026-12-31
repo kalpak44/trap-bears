@@ -67,6 +67,7 @@ export const TRAP = {
 
 export const HONEY_TRAP = { radius: 0.4, reach: 0.76, pourMs: 2_200, slowMs: 30_000 };
 export const DOOR_SHOCK = { reach: 0.9, installMs: 2000, freezeMs: 60_000 };
+export const BED_SPRING = { flightMs: 2600, freezeMs: 15_000, height: 3.25 };
 
 // The whole world freezes while a capture cutscene plays, so nobody gains from watching it.
 export const CUTSCENE_MS = 2_400;

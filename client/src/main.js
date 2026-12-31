@@ -29,6 +29,7 @@ const SCENE_SFX = {
   glassesFound: 'pickup',
   honeyFound: 'pickup',
   batteryFound: 'pickup',
+  springFound: 'pickup',
   batteryPlace: 'place_shocker',
   batteryShock: 'zap',
   honeyPour: 'gulp',
@@ -198,6 +199,7 @@ $('join').onclick = () => {
 const inventorySlots = [
   { type: 'honeyBonus', button: $('honey-slot'), count: $('honey-count') },
   { type: 'doorBattery', button: $('battery-slot'), count: $('battery-count') },
+  { type: 'bedSpring', button: $('spring-slot'), count: $('spring-count') },
 ];
 for (const { type, button } of inventorySlots) {
   button.onclick = () => {
@@ -233,7 +235,7 @@ $('share').onclick = async () => {
   }
 };
 const leave = () => {
-  clearTimeout(app.cutLaughTimer);
+  clearTimeout(app.cutVoiceTimer);
   net.send({ t: 'leave' });
   net.room = null;
   app.code = null;
@@ -535,11 +537,14 @@ function onEvent(e) {
       $('cutscene').classList.remove('hidden');
       document.body.classList.add('cine');
       $('cut-caption').textContent = e.caption;
-      audio.sfx(SCENE_SFX[e.scene] ?? 'boing');
-      clearTimeout(app.cutLaughTimer);
-      if (e.scene === 'honeyPour') app.cutLaughTimer = setTimeout(() => audio.voice(e.line, 0.7), Math.round(e.ms * 0.63));
+      if (e.scene !== 'bedSpringFlight') audio.sfx(SCENE_SFX[e.scene] ?? 'boing');
+      clearTimeout(app.cutVoiceTimer);
+      if (e.scene === 'honeyPour') app.cutVoiceTimer = setTimeout(() => audio.voice(e.line, 0.7), Math.round(e.ms * 0.63));
       else if (e.scene === 'door' || e.scene === 'gates') audio.voice(e.caption);
-      else if (['glassesFound', 'glassesEmpty', 'honeyFound', 'honeyStepped', 'batteryFound', 'batteryShock'].includes(e.scene))
+      else if (e.scene === 'bedSpringFlight') app.cutVoiceTimer = setTimeout(() => audio.voice(e.line), Math.round(e.ms * 0.19));
+      else if (
+        ['glassesFound', 'glassesEmpty', 'honeyFound', 'honeyStepped', 'batteryFound', 'batteryShock', 'springFound'].includes(e.scene)
+      )
         audio.voice(e.line);
       else if (e.victim && e.scene !== 'batteryPlace')
         setTimeout(() => audio.sfx(Math.random() < 0.5 ? 'rimshot' : 'wahwah'), Math.max(0, e.ms - 700));
@@ -554,7 +559,7 @@ function onEvent(e) {
       if (e.id === app.me) audio.sfx('dig');
       break;
     case 'searched':
-      if (e.found.some((type) => ['hintGlasses', 'honeyBonus', 'doorBattery'].includes(type))) break;
+      if (e.found.some((type) => ['hintGlasses', 'honeyBonus', 'doorBattery', 'bedSpring'].includes(type))) break;
       if (e.found.length) {
         audio.sfx('pickup');
         toast(`Нашёл: ${e.found.map((t) => ITEMS[t].icon).join(' ')}`);
@@ -594,7 +599,7 @@ function onEvent(e) {
       // Loud for the bear placing it, faint for anyone close enough to overhear.
       const me = app.state?.players.find((p) => p.id === app.me);
       const near = me && Math.hypot(me.x - e.x, me.y - e.y) < 4;
-      if (e.id === app.me || near) audio.sfx(`place_${e.item}`, e.id === app.me ? 1 : 0.35);
+      if (e.id === app.me || near) audio.sfx(e.item === 'bedSpring' ? 'place' : `place_${e.item}`, e.id === app.me ? 1 : 0.35);
       break;
     }
     case 'occupied':
@@ -621,6 +626,12 @@ function onEvent(e) {
         fightScene.onEvent(e, app.me);
         audio.sfx('block');
       }
+      break;
+    case 'needbed':
+      toast('Подойди к кровати, чтобы поставить пружину');
+      break;
+    case 'bedOccupied':
+      toast('Эта кровать уже занята');
       break;
     case 'needdoor':
       toast('Подойди к двери, чтобы поставить ловушку');
@@ -686,9 +697,11 @@ function updateHud(s, me) {
     app.pred && me.alive && me.state === 'free' && !app.fight ? world.nearestFurniture(app.pred, FURNITURE_RULES.reach) : null;
   const placeTrap = $('btn-a');
   const needsDoor = selected === 'doorBattery' && (!app.maze || !app.pred || !nearestDoor(app.maze, app.pred, DOOR_SHOCK.reach));
-  placeTrap.disabled = !app.fight && (!selected || needsDoor || !me.alive || me.state !== 'free' || s.frozen || s.phase === PHASE.OVER);
+  const needsBed = selected === 'bedSpring' && (!app.pred || !world.nearestFurniture(app.pred, FURNITURE_RULES.reach, 'bed'));
+  placeTrap.disabled =
+    !app.fight && (!selected || needsDoor || needsBed || !me.alive || me.state !== 'free' || s.frozen || s.phase === PHASE.OVER);
   placeTrap.classList.toggle('ready', !app.fight && !placeTrap.disabled);
-  $('a-label').textContent = app.fight ? 'удар' : needsDoor ? 'к двери' : 'поставить ловушку';
+  $('a-label').textContent = app.fight ? 'удар' : needsDoor ? 'к двери' : needsBed ? 'к кровати' : 'поставить ловушку';
   $('b-label').textContent = app.fight ? 'пинок' : 'обыскать';
   $('btn-b').classList.toggle('dim', !app.fight && !nearPiece);
 }

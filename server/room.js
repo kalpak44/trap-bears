@@ -5,6 +5,7 @@ import {
   TRAP,
   HONEY_TRAP,
   DOOR_SHOCK,
+  BED_SPRING,
   FIGHT,
   PICKUP,
   TILE,
@@ -27,7 +28,12 @@ import { createFight, stepFight, fightView } from './fight.js';
 
 // Two players face each other across a neutral zone; three or four fill zones in order.
 const SLOT_ORDER = { 2: [0, 3], 3: [0, 1, 2], 4: [0, 1, 2, 3] };
-const HIDEOUT_BONUSES = { hintGlasses: 2, honeyBonus: 4, doorBattery: 4 };
+const HIDEOUT_BONUSES = { hintGlasses: 2, honeyBonus: 4, doorBattery: 4, bedSpring: 6 };
+const REWARDS = {
+  honeyBonus: { scene: 'honeyFound', label: 'ведро мёда' },
+  doorBattery: { scene: 'batteryFound', label: 'батарейку с кабелем' },
+  bedSpring: { scene: 'springFound', label: 'пружину' },
+};
 
 // Shortens every phase for local testing; production leaves it unset.
 const PHASE_SCALE = Number(process.env.PHASE_SCALE ?? 1) || 1;
@@ -322,9 +328,10 @@ export class Room {
     }
   }
 
-  nearFurniture(p) {
+  nearFurniture(p, kind) {
     let best = null;
     for (const f of this.furniture.values()) {
+      if (kind && f.kind !== kind) continue;
       const d = dist(p, f);
       if (d <= FURNITURE_RULES.reach && (!best || d < dist(p, best))) best = f;
     }
@@ -349,7 +356,12 @@ export class Room {
     if (f.rig) {
       const trap = { ...f.rig, x: f.x, y: f.y };
       f.rig = null;
-      this.applyTrap(p, trap);
+      if (trap.type === 'bedSpring') {
+        f.searched = true;
+        this.launchFromBed(p, f);
+      } else {
+        this.applyTrap(p, trap);
+      }
       return;
     }
     const found = [];
@@ -363,13 +375,13 @@ export class Room {
         if (it.type === 'carrot') p.speedUntil = this.g + PICKUP.speedMs;
       } else if (p.inv.length < PLAYER.inventory) {
         p.inv.push({ type: it.type, uses: def.uses ?? 1 });
-        if (it.type === 'honeyBonus' || it.type === 'doorBattery') {
-          const battery = it.type === 'doorBattery';
+        const reward = REWARDS[it.type];
+        if (reward) {
           this.queueScene({
-            kind: battery ? 'batteryFound' : 'honeyFound',
+            kind: reward.scene,
             victim: p.id,
             at: { x: p.x, y: p.y },
-            caption: battery ? `${p.name} нашёл батарейку с кабелем!` : `${p.name} нашёл ведро мёда!`,
+            caption: `${p.name} нашёл ${reward.label}!`,
             line: 'Ура, у меня всё есть!',
             ms: 1750,
           });
@@ -581,6 +593,10 @@ export class Room {
   useItem(p) {
     const held = p.inv[p.sel];
     if (!held) return;
+    if (held.type === 'bedSpring') {
+      this.rigBed(p);
+      return;
+    }
     if (held.type === 'doorBattery') {
       this.rigDoor(p);
       return;
@@ -606,6 +622,36 @@ export class Room {
     piece.rig = { type: held.type === 'shovel' ? 'pit' : held.type, owner: p.id };
     this.consume(p, p.sel);
     this.event({ kind: 'placed', id: p.id, item: held.type, x: piece.x, y: piece.y, furniture: true });
+  }
+
+  rigBed(p) {
+    const bed = this.nearFurniture(p, 'bed');
+    if (!bed) {
+      this.event({ kind: 'needbed', private: p.id });
+      return;
+    }
+    if (bed.rig || bed.items.length) {
+      this.event({ kind: 'bedOccupied', private: p.id });
+      return;
+    }
+
+    bed.rig = { type: 'bedSpring', owner: p.id };
+    this.consume(p, p.sel);
+    this.event({ kind: 'placed', id: p.id, item: 'bedSpring', x: bed.x, y: bed.y, furniture: true, private: p.id });
+  }
+
+  launchFromBed(p, bed) {
+    p.state = 'frozen';
+    p.stateUntil = this.g + BED_SPRING.freezeMs;
+    this.queueScene({
+      kind: 'bedSpringFlight',
+      victim: p.id,
+      at: { x: p.x, y: p.y },
+      bed: { x: bed.x + bed.wall.x * 0.26, y: bed.y + bed.wall.y * 0.26 },
+      caption: `${p.name} взлетел с кровати!`,
+      line: 'Я лечу-у-у!',
+      ms: BED_SPRING.flightMs,
+    });
   }
 
   rigDoor(p) {

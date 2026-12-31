@@ -19,6 +19,9 @@ Four batteries with cables can also be found. Select one in the inventory and pr
 first bear to pass through triggers the trap once and turns into a frozen skeleton for 60 seconds.
 Any bear that touches a skeleton freezes until the same countdown ends.
 
+Six springs are hidden in separate hideouts. Select a spring and press A near an empty bed to rig it.
+The next bear to search that bed is launched skyward, lands with stars overhead and freezes for 15 seconds.
+
 Fights last up to 45 seconds. The first bear to score five points wins, or the higher score wins at the
 end of the timer. The loser freezes for 30 seconds with stars and a countdown above their head.
 The stick walks, jumps and crouches, A punches, B kicks and 🛡 blocks. Combos include ↓+A for an uppercut, A in the air for a belly flop,

@@ -392,6 +392,7 @@ const ITEM_BUILDERS = {
   honeyBonus: honeyBucketModel,
   soap: soapModel,
   spring: springModel,
+  bedSpring: springModel,
   pie: pieModel,
   potion: potionModel,
   bucket: bucketModel,

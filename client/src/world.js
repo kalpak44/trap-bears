@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { TILE, PHASE, JUMP, HONEY_TRAP } from '../../shared/constants.js';
+import { TILE, PHASE, JUMP, HONEY_TRAP, BED_SPRING } from '../../shared/constants.js';
 import { tileAt, roomAt, mirror, isPassable } from '../../shared/maze.js';
 import { ZONE_COLORS } from '../../shared/looks.js';
 import { buildBear, animateBear, mat } from './bear.js';
@@ -31,6 +31,8 @@ const CAM_LOOK_Y = 0.45;
 const honeyPrintShape = new THREE.CircleGeometry(1, 10);
 honeyPrintShape.rotateX(-Math.PI / 2);
 const UP = new THREE.Vector3(0, 1, 0);
+const REWARD_MODELS = { glassesFound: 'goggles', honeyFound: 'honeyBonus', batteryFound: 'doorBattery', springFound: 'bedSpring' };
+const CLOUD_PUFF = new THREE.SphereGeometry(0.24, 9, 6);
 const CLOSE = new THREE.Vector3(0, 3.6, 2.7);
 const ease = (t) => 1 - (1 - Math.min(1, Math.max(0, t))) ** 3;
 
@@ -476,10 +478,11 @@ export class World {
     return kind === 'bed' ? 'crouch' : kind === 'painting' ? 'peek' : 'dig';
   }
 
-  nearestFurniture(at, reach) {
+  nearestFurniture(at, reach, kind) {
     let best = null;
     let bestD = reach;
     for (const [id, f] of this.furniture) {
+      if (kind && f.kind !== kind) continue;
       const d = Math.hypot(f.x - at.x, f.y - at.y);
       if (d <= reach && (best === null || d < bestD)) ((best = id), (bestD = d));
     }
@@ -772,9 +775,28 @@ export class World {
       battery.scale.setScalar(1.7);
       props.add(battery);
       props.userData.battery = battery;
-    } else if (['glassesFound', 'honeyFound', 'batteryFound'].includes(c.scene)) {
-      const type = c.scene === 'glassesFound' ? 'goggles' : c.scene === 'batteryFound' ? 'doorBattery' : 'honeyBonus';
-      const item = buildItem(type).userData.model;
+    } else if (c.scene === 'bedSpringFlight') {
+      const spring = buildItem('bedSpring').userData.model;
+      spring.position.set(c.bed.x - at.x, 0.42, c.bed.y - at.y);
+      props.add(spring);
+      props.userData.spring = spring;
+      const clouds = new THREE.Group();
+      for (const [x, y, z] of [
+        [-1.0, 2.95, 0.45],
+        [-0.62, 3.03, 0.45],
+        [0.85, 2.62, -0.5],
+        [1.18, 2.74, -0.5],
+      ]) {
+        const puff = new THREE.Mesh(CLOUD_PUFF, mat('#eafdff'));
+        puff.position.set(x, y, z);
+        puff.scale.set(1.05, 0.62, 0.8);
+        clouds.add(puff);
+      }
+      clouds.visible = false;
+      props.add(clouds);
+      props.userData.clouds = clouds;
+    } else if (REWARD_MODELS[c.scene]) {
+      const item = buildItem(REWARD_MODELS[c.scene]).userData.model;
       item.scale.setScalar(1.7);
       props.add(item);
       props.userData.reward = item;
@@ -909,6 +931,35 @@ export class World {
         o.y = 0.5 * (1 - Math.min(1, Math.max(0, (t - 0.25) / 0.5)));
         o.mode = 'panic';
         if (v) v.stars.visible = true;
+        break;
+      }
+      case 'bedSpringFlight': {
+        const { spring, clouds } = c.props.userData;
+        const flight = Math.min(1, Math.max(0, (t - 0.18) / 0.55));
+        o.y = BED_SPRING.height * 4 * flight * (1 - flight);
+        o.mode = t < 0.18 ? 'crouch' : t < 0.73 ? 'panic' : 'dizzy';
+        o.spin = Math.sin(flight * Math.PI) * 1.6;
+        o.flip = Math.sin(flight * Math.PI * 2) * 0.8;
+        o.landed = t >= 0.73;
+        if (o.landed) {
+          const bounce = Math.min(1, (t - 0.73) / 0.16);
+          o.y = Math.sin(bounce * Math.PI) * 0.26;
+          o.scaleY = 1 - (1 - bounce) * 0.28;
+          o.roll = Math.sin(time * 10) * 0.14;
+        }
+        spring.scale.set(1, t < 0.18 ? 0.3 : 1 + (1 - ease((t - 0.18) / 0.3)) * 1.15, 1);
+        spring.visible = t < 0.45;
+        clouds.visible = flight > 0.17 && flight < 0.82;
+        if (flight > 0 && !c.popped.has('launch')) {
+          c.popped.add('launch');
+          this.onSound?.('boing');
+        }
+        if (o.landed && !c.popped.has('landing')) {
+          c.popped.add('landing');
+          this.burst(c.at.x, c.at.y, 'puff', 1.8);
+          this.onSound?.('land');
+          this.camShake = 0.25;
+        }
         break;
       }
       case 'spring':
@@ -1064,7 +1115,8 @@ export class World {
       }
       case 'glassesFound':
       case 'honeyFound':
-      case 'batteryFound': {
+      case 'batteryFound':
+      case 'springFound': {
         const item = c.props.userData.reward;
         item.position.y = 1.25 + 0.12 * Math.sin(t * Math.PI * 2);
         item.rotation.set(-0.15, t * Math.PI * 2, 0);
@@ -1165,7 +1217,8 @@ export class World {
       p.g.visible = !p.gone || Boolean(c && c.victim === p);
       p.seen = this.canSee(myId, p, c, state?.phase);
       if (!p.seen) p.g.visible = false;
-      p.stars.visible = ['frozen', 'stun', 'swatter', 'shocker', 'ko'].includes(s.state);
+      const inSpringFlight = c?.scene === 'bedSpringFlight' && c.victim === p;
+      p.stars.visible = inSpringFlight ? Boolean(o?.landed) : ['frozen', 'stun', 'swatter', 'shocker', 'ko'].includes(s.state);
       p.bees.visible = s.state === 'honey' || Boolean(o && c?.scene === 'honey');
       p.net.visible = s.state === 'net' && !o;
       p.dust.visible = Boolean(p.inFight) && !c;
@@ -1239,7 +1292,7 @@ export class World {
       if (o?.dx) p.g.position.x += o.dx;
       if (o?.hide) p.bear.visible = false;
       // Knocked out means sitting dizzy with stars overhead until the bear gets up again.
-      if (s.state === 'frozen' || (s.state === 'ko' && !(o && c?.scene === 'vacuum'))) mode = 'dizzy';
+      if ((s.state === 'frozen' && !o) || (s.state === 'ko' && !(o && c?.scene === 'vacuum'))) mode = 'dizzy';
 
       if (mode === 'ko') {
         p.bear.rotation.x = -Math.PI / 2;
@@ -1320,13 +1373,21 @@ export class World {
       ? new THREE.Vector3(focus.cur.x, CAM_LOOK_Y, focus.cur.y)
       : new THREE.Vector3(this.maze.size / 2, 0, this.maze.size / 2);
     let offset = focus?.cur ? this.chaseOffset(focus.cur) : new THREE.Vector3(0, 22, 8);
+    const springFlight = c?.scene === 'bedSpringFlight';
     if (c?.scene === 'gates') {
       target = new THREE.Vector3(this.maze.size / 2, 0, this.maze.size / 2);
       offset = new THREE.Vector3(0, 22, 8);
     } else if (c?.at) {
       target = new THREE.Vector3(c.at.x, 0, c.at.y);
       if (c.scene === 'door') offset = new THREE.Vector3(0, 4.2 - Math.min(1, (now - c.start) / c.ms) * 1.2, 3.4);
-      else if (
+      else if (springFlight) {
+        const lift = c.victim?.override?.y ?? 0;
+        target.y = 0.55 + lift;
+        offset = this.chaseOffset(c.at);
+        offset.x *= 1.35;
+        offset.z *= 1.35;
+        offset.y -= lift * 0.43;
+      } else if (
         [
           'glassesFound',
           'glassesEmpty',
@@ -1336,6 +1397,7 @@ export class World {
           'batteryFound',
           'batteryPlace',
           'batteryShock',
+          'springFound',
         ].includes(c.scene)
       ) {
         target.y = CAM_LOOK_Y;
@@ -1345,6 +1407,10 @@ export class World {
     this.camTarget.lerp(target, c ? 0.12 : 0.35);
     const want = this.camTarget.clone().add(offset);
     this.camera.position.lerp(want, c ? 0.08 : 0.3);
+    if (springFlight) {
+      this.camTarget.y = target.y;
+      this.camera.position.y = target.y + offset.y;
+    }
     this.camera.lookAt(this.camTarget);
     if (this.camShake > 0) {
       this.camera.position.x += (Math.random() - 0.5) * this.camShake;
@@ -1711,6 +1777,11 @@ const SCENE_WORDS = {
   honeyFound: [[0.32, 'МЁД!']],
   batteryPlace: [[0.7, 'ЩЁЛК!']],
   batteryShock: [[0.08, 'БЗЗЗТ!']],
+  springFound: [[0.36, 'УРА!']],
+  bedSpringFlight: [
+    [0.19, 'БОИНГ!'],
+    [0.74, 'БУХ!'],
+  ],
   honeyPour: [[0.66, 'ХИ-ХИ-ХИ!']],
   honeyStepped: [[0.16, 'ЧВАК!']],
   glassesEmpty: [[0.47, 'ПУСТО!']],
