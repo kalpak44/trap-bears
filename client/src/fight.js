@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { buildBear, animateBear, mat } from './bear.js';
-import { stars } from './props.js';
+import { stars, buildItem } from './props.js';
 import { FIGHT, TICK_MS } from '../../shared/constants.js';
 
 const ORB_CORE = new THREE.IcosahedronGeometry(0.18, 1);
@@ -61,6 +61,7 @@ export class FightScene {
     this.right = null;
     this.pops = document.getElementById('f-pops');
     this.orbs = new Map();
+    this.keys = [];
   }
 
   start(meLook, foeLook, meName, foeName, iAmA) {
@@ -89,6 +90,8 @@ export class FightScene {
       b.m.material.dispose();
     }
     this.bits = [];
+    for (const k of this.keys ?? []) this.scene.remove(k.m);
+    this.keys = [];
     this.left = this.fighter(meLook, -1);
     this.right = this.fighter(foeLook, 1);
     document.getElementById('f-name-a').textContent = meName;
@@ -282,9 +285,13 @@ export class FightScene {
   }
 
   // After the duel: the winner dances, the loser spins dizzy and flops over.
-  outro(result, scores) {
+  outro(result, scores, keys = 0) {
     if (!this.left) return;
     this.ending = { result, scores, start: performance.now() };
+    if (result !== 'draw' && keys > 0) {
+      const [winner, loser] = result === 'win' ? [this.left, this.right] : [this.right, this.left];
+      this.stealKeys(winner, loser, keys);
+    }
     this.banner(result === 'win' ? 'ПОБЕДА!' : result === 'lose' ? 'Ой-ой…' : 'НИЧЬЯ!', 1500);
     const winner = result === 'lose' ? this.right : this.left;
     if (result !== 'draw') {
@@ -292,6 +299,45 @@ export class FightScene {
       this.say(winner, pick(WIN), 1);
       this.spray(winner, 'stars', 14);
     }
+  }
+
+  // The loser's keys pop out one by one and arc over into the winner's paws.
+  stealKeys(winner, loser, n) {
+    const start = performance.now() + 450;
+    for (let i = 0; i < n; i++) {
+      const m = buildItem('key').userData.model.clone();
+      m.scale.setScalar(0.8);
+      m.visible = false;
+      this.scene.add(m);
+      this.keys.push({ m, from: loser, to: winner, start: start + i * 260, popped: false });
+    }
+    setTimeout(() => {
+      this.pop('ЦАП!', winner, 'crit');
+      this.onSound?.('slap', 0.8);
+    }, 450);
+  }
+
+  stepKeys(now) {
+    this.keys = this.keys.filter((k) => {
+      const u = (now - k.start) / 650;
+      if (u < 0) return true;
+      if (!k.popped) {
+        k.popped = true;
+        k.m.visible = true;
+        this.onSound?.('pop', 0.7);
+      }
+      const a = k.from.root.position;
+      const b = k.to.root.position;
+      const e = Math.min(1, u);
+      k.m.position.set(a.x + (b.x - a.x) * e, 1.1 + a.y + Math.sin(e * Math.PI) * 1.6, 0.3);
+      k.m.rotation.y += 0.35;
+      k.m.rotation.z = e * Math.PI * 4;
+      if (u < 1) return true;
+      this.scene.remove(k.m);
+      this.spray(k.to, 'stars', 6, 1.4);
+      this.onSound?.('pickup', 0.8);
+      return false;
+    });
   }
 
   update(now, dt, fight, myId) {
@@ -434,6 +480,7 @@ export class FightScene {
     }
     this.drawOrbs(ending ? [] : fight.orbs, sinceSnapshot, t);
     this.stepBits(sdt);
+    this.stepKeys(now);
 
     // Camera: a shake that dies away, pushed in a little while time is slowed.
     this.shake = Math.max(0, (this.shake ?? 0) - dt * 1.2);

@@ -992,7 +992,15 @@ export class Room {
       p.stateUntil = p === loser ? this.g + FIGHT.freezeMs : 0;
     }
     const scores = { [a.id]: fight.f[a.id].score, [b.id]: fight.f[b.id].score };
-    this.event({ kind: 'fightEnd', a: a.id, b: b.id, loser: loser?.id ?? null, scores });
+    // The winner steals every key the loser carried; the bag stays with the loser.
+    const winner = loser && (loser === a ? b : a);
+    const stolen = winner?.alive && loser.alive ? loser.keys : 0;
+    this.event({ kind: 'fightEnd', a: a.id, b: b.id, loser: loser?.id ?? null, scores, keys: stolen });
+    if (stolen > 0) {
+      loser.keys = 0;
+      for (let i = 0; i < stolen; i++) this.gainKey(winner);
+      this.event({ kind: 'keysTaken', from: loser.id, to: winner.id, n: stolen });
+    }
   }
 
   endFightOf(p) {

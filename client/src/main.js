@@ -642,8 +642,8 @@ function onEvent(e) {
       break;
     case 'fightEnd':
       if (e.a === app.me || e.b === app.me) {
-        fightScene.outro(!e.loser ? 'draw' : e.loser === app.me ? 'lose' : 'win', e.scores);
-        app.outroUntil = performance.now() + 1600;
+        fightScene.outro(!e.loser ? 'draw' : e.loser === app.me ? 'lose' : 'win', e.scores, e.keys);
+        app.outroUntil = performance.now() + (e.keys ? 2300 : 1600);
       }
 
       break;

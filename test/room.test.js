@@ -828,7 +828,7 @@ test('bears that meet fight a side-view duel: punches, crouches, blocks and kick
   assert.ok(a.immuneUntil > room.g);
 });
 
-test('winning a duel freezes only the loser for 30 seconds with their keys and bag intact', () => {
+test('winning a duel freezes only the loser for 30 seconds and steals their keys, not their bag', () => {
   const { room, ids, toHunt, advance, p, sent } = setup(2);
   toHunt();
   const [a, b] = [p(0), p(1)];
@@ -845,9 +845,15 @@ test('winning a duel freezes only the loser for 30 seconds with their keys and b
   assert.equal(b.state, 'frozen');
   assert.equal(a.state, 'free');
   assert.equal(b.stateUntil - room.g, 30_000);
-  assert.equal(b.keys, 2);
+  assert.equal(b.keys, 0);
   assert.deepEqual(b.inv, [{ type: 'honeyBonus', uses: 1 }]);
-  assert.equal(a.keys, 0);
+  assert.equal(a.keys, 2);
+  const evs = sent.filter((x) => x.msg.t === 'state').flatMap((x) => x.msg.ev);
+  assert.equal(evs.find((e) => e.kind === 'fightEnd').keys, 2);
+  assert.deepEqual(
+    evs.find((e) => e.kind === 'keysTaken'),
+    { kind: 'keysTaken', from: b.id, to: a.id, n: 2 },
+  );
   const snapshot = sent.findLast((frame) => frame.id === b.id && frame.msg.t === 'state').msg;
   assert.equal(snapshot.players.find((player) => player.id === a.id).left, 0);
   assert.equal(snapshot.players.find((player) => player.id === b.id).left, 30_000);
@@ -925,4 +931,39 @@ test('the registry hands out codes and drops rooms left empty', () => {
 test('captions keep names in the nominative', () => {
   assert.equal(caption('pit', 'Маша', 'Петя'), 'Мишка Маша упал в яму игрока Петя!');
   assert.equal(caption('ko', 'Маша', null), 'Мишка Маша видит звёздочки!');
+});
+
+test('a duel won for the fourth key opens the exit', () => {
+  const { room, ids, toHunt, advance, p } = setup(2);
+  toHunt();
+  const [a, b] = [p(0), p(1)];
+  a.keys = KEYS_NEEDED - 1;
+  b.keys = 1;
+  b.x = a.x + 0.3;
+  b.y = a.y;
+  advance(50);
+  const [fight] = room.fights.values();
+  fight.f[a.id].score = FIGHT.pointsToWin - 1;
+  fight.f[a.id].x = fight.f[b.id].x - 0.8;
+  room.handle(ids[0], { t: 'input', mx: 0, my: 0, a: 1, b: 0 });
+  for (let i = 0; i < 10 && b.state === 'fight'; i++) advance(50);
+  assert.equal(a.keys, KEYS_NEEDED);
+  assert.equal(room.phase, PHASE.ESCAPE);
+});
+
+test('a drawn duel steals nothing', () => {
+  const { room, toHunt, advance, p } = setup(2);
+  toHunt();
+  const [a, b] = [p(0), p(1)];
+  a.keys = 1;
+  b.keys = 2;
+  b.x = a.x + 0.3;
+  b.y = a.y;
+  advance(50);
+  const [fight] = room.fights.values();
+  fight.endsAt = room.g + 50;
+  advance(100);
+  assert.equal(room.fights.size, 0);
+  assert.equal(a.keys, 1);
+  assert.equal(b.keys, 2);
 });
