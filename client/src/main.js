@@ -303,7 +303,9 @@ function renderLobby() {
   const n = l.players.length;
   $('lobby-hint').textContent =
     n < 2
-      ? 'Нужен ещё хотя бы один мишка. Позови друга!'
+      ? l.dev
+        ? 'Режим разработки. Нажми «Я готов!», чтобы сыграть с виртуальным мишкой.'
+        : 'Нужен ещё хотя бы один мишка. Позови друга!'
       : l.players.every((p) => p.ready)
         ? 'Все готовы!'
         : 'Игра начнётся, когда все нажмут «Я готов!»';
@@ -575,7 +577,7 @@ function onEvent(e) {
       toast(`${ITEMS[e.item].icon} ${ITEMS[e.item].hint}`);
       break;
     case 'phase':
-      if (e.phase === PHASE.HUNT) toast('Обыскивай мебель, ставь ловушки и ищи 4 ключа!', 3000);
+      if (e.phase === PHASE.HUNT) toast('Обыскивай мебель и ищи 4 ключа!', 3000);
       break;
     case 'fight':
       if (e.a === app.me || e.b === app.me) audio.sfx('gong');
@@ -645,47 +647,18 @@ function updateHud(s, me) {
   document.querySelector('.phase').classList.toggle('urgent', s.phase === PHASE.ESCAPE);
   $('spectate').classList.toggle('hidden', me.alive || s.phase === PHASE.OVER);
 
-  const inv = $('inventory');
-  const sig = JSON.stringify([s.inv, s.sel]);
-  if (inv.dataset.sig !== sig) {
-    inv.dataset.sig = sig;
-    inv.innerHTML = '';
-    s.inv.forEach((it, i) => {
-      const d = document.createElement('div');
-      d.className = `slot${i === s.sel ? ' on' : ''}`;
-      d.textContent = ITEMS[it.type].icon;
-      if (it.uses > 1) d.insertAdjacentHTML('beforeend', `<small>${it.uses}</small>`);
-      d.onpointerdown = (ev) => {
-        ev.stopPropagation();
-        net.send({ t: 'select', slot: i });
-      };
-      inv.appendChild(d);
-    });
-  }
   const keySig = String(me.keys ?? 0);
   const keyBox = $('kit');
   if (keyBox.dataset.sig !== keySig || !keyBox.children.length) {
     keyBox.dataset.sig = keySig;
     keyBox.innerHTML = Array.from({ length: KEYS_NEEDED }, (_, i) => `<span class="${i < (me.keys ?? 0) ? 'got' : ''}">🔑</span>`).join('');
   }
-  const held = s.inv[s.sel];
   const nearPiece =
     app.pred && me.alive && me.state === 'free' && !app.fight ? world.nearestFurniture(app.pred, FURNITURE_RULES.reach) : null;
-  const trap = held && ITEMS[held.type].kind === 'trap';
-  $('a-label').textContent = app.fight ? 'удар' : !held ? 'помахать' : trap ? 'ловушка' : 'что это?';
-  $('btn-a').classList.toggle('dim', Boolean(!app.fight && trap && !nearPiece));
-  // Outside a fight there are two buttons: A hides a trap in a hideout, B searches one.
+  $('a-label').textContent = app.fight ? 'удар' : 'помахать';
   $('b-label').textContent = app.fight ? 'пинок' : 'обыскать';
   $('btn-b').classList.toggle('dim', !app.fight && !nearPiece);
 }
-
-// Q and E switch items on a keyboard; on a phone the bag slots are tapped instead.
-window.addEventListener('keydown', (e) => {
-  const inv = app.state?.inv;
-  if (!inv?.length || e.repeat || e.target.tagName === 'INPUT') return;
-  const step = e.code === 'KeyE' ? 1 : e.code === 'KeyQ' ? -1 : 0;
-  if (step) net.send({ t: 'select', slot: (app.state.sel + step + inv.length) % inv.length });
-});
 
 // --- Loop ----------------------------------------------------------------------------
 

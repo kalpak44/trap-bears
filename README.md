@@ -1,56 +1,19 @@
 # Мишки-ловушки
 
-A browser party game for phones: two to four bears booby-trap each other's houses, rummage through the
-furniture, fight pillow duels and race to the exit. Every caption, voice line and button is in Russian.
+A browser party game for phones. Two to four bears search houses for keys and compete in pillow duels.
 
 ## How a round goes
 
-There is one phase and no clock. Every door is open from the start: bears search furniture, set traps
-and hunt for the four keys, one hidden in each house. The moment one bear holds all four, the exit in the
-centre opens, and the round ends when that bear gets there.
+One key is hidden in each of the four houses. Stand near a piece of furniture and press B to search it.
+When one bear holds all four keys, the exit in the centre opens. That bear wins by reaching the exit.
 
-Nobody is ever out. A bear knocked out by a fight or a trap sees stars for a few seconds, spills its bag
-on the floor, and loses every key to whoever knocked it out (or drops them, with nobody to take them).
-Every house is a mirror image of the others, with the same rooms, furniture and contents.
+Each house has a 3×3 grid of rooms. Every room except the hallway has one searchable hideout.
+All hideouts start closed. Searching an empty hideout leaves it open so you can remember where you looked.
 
-**Houses.** Each zone is a 3×3 grid of themed rooms joined by doorways, generated anew each round.
-Every room except the hallway has exactly one hideout (a wardrobe, fridge, bed, bookcase, painting, coat
-rack, chest, haystack or beehive); the rest of the furniture only furnishes. Doors stay shut until a bear
-walks through and slam behind it, and a closed door hides whoever is behind it.
-
-**Two buttons.** B searches the hideout you stand next to, and A hides the selected trap in it, so
-whoever opens it next gets the surprise. Traps go nowhere else. A hideout can hold items, a trap, both,
-or nothing at all.
-
-**Keys.** There are only four, so they change hands: a fight won on points takes one key, and a
-knockout takes them all. Other bears show only along a clear line of
-sight; a rival window in the corner is the one exception, showing the nearest other bear live.
-
-**Fights** are 60-second side-view duels: the stick walks, jumps and crouches, A punches, B kicks and
-🛡 blocks. Combos: ↓+A uppercut, A in the air belly flop, B while running a charge, three landed punches
-a flurry, and A A B a spinning kick.
-
-| Trap           | Effect                                                          | Counter                      |
-| -------------- | --------------------------------------------------------------- | ---------------------------- |
-| Лопата         | Pit: held 12 s                                                  | Лестница: out in 1.5 s       |
-| Банан          | Slide, then dizzy                                               | Кеды                         |
-| Мёд            | Stuck in place 3 s                                              | Губка                        |
-| Сетка          | Hung in a net 4 s                                               | Ножницы                      |
-| Мухобойка      | Swatted flat: damage and 2 s stun                               | Зонтик                       |
-| Электрошокер   | Zapped: damage and 2.5 s stun                                   | Резиновые перчатки           |
-| Магнит         | Slowed for 8 s                                                  | Резиновые сапоги             |
-| Пылесос        | Out of the game; one per house from the hunt on                 | Шлем-кастрюля: back to spawn |
-| Пружина        | Bounced a few rooms away, dizzy on landing                      | —                            |
-| Тортомёт       | Pie in the face: own screen covered in cream for 4 s            | Очки для плавания            |
-| Зелье-путаница | Stick reversed for 7 s                                          | Компас                       |
-| Ведро воды     | Soaked and slowed for 5 s                                       | Зонтик                       |
-| Щекоталка      | Laughs for 3 s and drops an item                                | —                            |
-| Вонючка        | Visible to everyone, through walls and on the minimap, for 12 s | Духи                         |
-| Мыльный пузырь | Floats in a bubble for 3 s                                      | —                            |
-| Ведро мёда     | Hung over a door: golden, sticky and slowed                     | Зонтик                       |
-| Скользкий пол  | Slides until it smacks into a wall                              | Кеды                         |
-
-The world freezes for everyone while a capture cutscene plays, so watching never costs anyone time.
+Fights are 60-second side-view duels. The stick walks, jumps and crouches, A punches, B kicks and 🛡 blocks.
+Winning on points takes one key from the other bear. A knockout takes all their keys and leaves the other
+bear seeing stars for a few seconds. Combos include ↓+A for an uppercut, A in the air for a belly flop,
+B while running for a charge, three landed punches for a flurry, and A A B for a spinning kick.
 
 ## Develop
 
@@ -60,6 +23,10 @@ npm run dev        # server on :8080, Vite on :5173 with /ws proxied
 npm test           # rules and maze, with coverage thresholds
 npm run lint && npm run format:check
 ```
+
+In development, open `http://localhost:5173`, create a room and press «Я готов!» to start alone.
+A virtual bear spawns in the opposite house and fights if you approach it. With two or more people in
+the room, everyone plays as usual. The production server requires at least two people.
 
 The server is authoritative: clients send joystick input, the server simulates at 20 Hz, and each player
 receives a snapshot filtered to what that bear may see. `shared/` holds the rules both sides run, and

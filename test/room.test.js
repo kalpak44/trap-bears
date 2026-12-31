@@ -12,16 +12,17 @@ import {
   DOOR_CUTSCENE_MS,
   FIGHT,
   PLAYER,
+  PICKUP,
   DISCONNECT_GRACE_MS,
 } from '../shared/constants.js';
 import { sanitizeLook, randomLook, defaultLook } from '../shared/looks.js';
 import { KEYS_NEEDED } from '../shared/items.js';
 import { caption } from '../server/lines.js';
 
-function setup(count = 2) {
+function setup(count = 2, dev = false) {
   let clock = 0;
   const sent = [];
-  const room = new Room({ code: 'TEST', send: (id, msg) => sent.push({ id, msg }), now: () => clock, rand: () => 0.5 });
+  const room = new Room({ code: 'TEST', dev, send: (id, msg) => sent.push({ id, msg }), now: () => clock, rand: () => 0.5 });
   const ids = [];
   for (let i = 0; i < count; i++) {
     const { player } = room.join(`token-${i}-xxxx`, `Bear${i}`);
@@ -59,26 +60,58 @@ test('the game needs two ready bears and starts after a countdown', () => {
   assert.equal(room.join('token-new-xxxxx', 'Nope').error, 'Игра уже идёт');
 });
 
-test('two bears start in opposite zones, and every zone hides the same things in the same furniture', () => {
-  const { room, start, p } = setup(2);
+test('a round has one key per house and no other loot, even after the old respawn interval', () => {
+  const { room, start, advance, p } = setup(2);
   start();
   assert.deepEqual([p(0).slot, p(1).slot], [0, 3]);
-  const byZone = [0, 1, 2, 3].map((z) =>
-    [...room.furniture.values()]
-      .filter((f) => f.zone === z)
-      .map((f) => `${f.kind}:${f.items.map((i) => i.type).join('+')}`)
-      .join('|'),
-  );
-  assert.ok(byZone.every((z) => z === byZone[0]));
-  assert.ok(byZone[0].includes('key'));
-  // Some pieces are left empty on purpose, and none holds more than one thing.
-  assert.ok([...room.furniture.values()].some((f) => f.items.length === 0));
-  assert.ok([...room.furniture.values()].every((f) => f.items.length <= 1));
-  const before = [...room.furniture.values()].filter((f) => f.items.length).length;
-  room.refill();
-  const after = [...room.furniture.values()].filter((f) => f.items.length).length;
-  assert.equal(after, before + 4);
-  assert.ok([...room.furniture.values()].every((f) => f.items.length <= 1));
+  advance(PICKUP.respawnMs + 50);
+  for (const zone of [0, 1, 2, 3]) {
+    const pieces = [...room.furniture.values()].filter((f) => f.zone === zone);
+    assert.deepEqual(
+      pieces.flatMap((f) => f.items),
+      [{ type: 'key' }],
+    );
+    assert.ok(pieces.every((f) => !f.rig));
+  }
+  assert.equal(room.items.size, 0);
+  assert.ok(room.furnitureFor(p(0)).every((entry) => !entry[4]));
+});
+
+test('one player can start in dev mode and the virtual bear moves and attacks in a duel', () => {
+  const { room, ids, start, advance, p } = setup(1, true);
+  start();
+  assert.equal(room.phase, PHASE.HUNT);
+  const human = p(0);
+  const bot = [...room.players.values()].find((player) => player.bot);
+  assert.equal(bot.slot, 3);
+  assert.equal(room.players.size, 2);
+
+  human.x = bot.x + 0.3;
+  human.y = bot.y;
+  advance(50);
+  const [fight] = room.fights.values();
+  assert.equal(fight.b, bot.id);
+  const startX = fight.f[bot.id].x;
+  advance(150);
+  assert.ok(fight.f[bot.id].x < startX);
+  advance(1500);
+  assert.ok(human.hp < PLAYER.maxHp);
+
+  room.finish(human, 'exit');
+  room.handle(ids[0], { t: 'again' });
+  assert.equal(room.players.size, 1);
+  start();
+  assert.equal(room.players.size, 2);
+  room.leave(human.id);
+  assert.equal(room.isEmpty(), true);
+});
+
+test('dev multiplayer uses only the people who joined', () => {
+  const { room, start } = setup(2, true);
+  start();
+  assert.equal(room.phase, PHASE.HUNT);
+  assert.equal(room.players.size, 2);
+  assert.ok([...room.players.values()].every((p) => !p.bot));
 });
 
 test('looks are cosmetic and sanitised', () => {
@@ -98,7 +131,7 @@ function furnitureOf(room, zone, pred = () => true) {
   return [...room.furniture.values()].find((f) => f.zone === zone && pred(f));
 }
 
-test('searching furniture fills the bag and finds keys', () => {
+test('searching furniture takes a key and leaves the hideout open', () => {
   const { room, ids, start, advance, p } = setup(2);
   start();
   const bear = p(0);
@@ -111,7 +144,8 @@ test('searching furniture fills the bag and finds keys', () => {
   advance(FURNITURE_RULES.searchMs + 50);
   assert.equal(bear.state, 'free');
   assert.equal(bear.keys, 1);
-  assert.ok(!piece.items.some((i) => i.type === 'key'));
+  assert.deepEqual(piece.items, []);
+  assert.equal(room.furnitureFor(bear).find((f) => f[0] === piece.id)[4], true);
 });
 
 test('traps go only into hideouts, and whoever opens one next gets the surprise', () => {
@@ -332,10 +366,9 @@ test('banana, magnet, honey, swatter and net each do their own thing', () => {
   assert.equal(v.state, 'free');
 });
 
-test('the vacuum appears with the hunt and blows a bear out unless a helmet saves it', () => {
+test('the vacuum blows a bear home and knocks it out unless a helmet saves it', () => {
   const { room, toHunt, advance, p, skipCutscenes } = setup(3);
   toHunt();
-  assert.equal([...room.items.values()].filter((i) => i.type === 'vacuum').length, 4);
   const [owner, saved, gone] = [p(0), p(1), p(2)];
   for (const v of [saved, gone]) v.immuneUntil = Infinity;
   saved.inv = [{ type: 'helmet', uses: 3 }];
@@ -453,11 +486,14 @@ test('the fourth key opens the exit, and its holder wins by reaching it', () => 
   const { room, toHunt, advance, p } = setup(3);
   toHunt();
   const runner = p(2);
-  runner.x = 5.5;
-  runner.y = 5.5;
-  runner.keys = KEYS_NEEDED - 1;
-  room.items.set('k', { id: 'k', type: 'key', x: runner.x, y: runner.y });
-  advance(50);
+  for (let zone = 0; zone < KEYS_NEEDED; zone++) {
+    const piece = furnitureOf(room, zone, (f) => f.items.some((i) => i.type === 'key'));
+    runner.x = piece.x;
+    runner.y = piece.y;
+    room.handle(runner.id, { t: 'input', mx: 0, my: 0, b: zone + 1 });
+    advance(FURNITURE_RULES.searchMs + 100);
+    assert.equal(runner.keys, zone + 1);
+  }
   assert.equal(room.phase, PHASE.ESCAPE);
   assert.equal(room.cutscene.kind, 'door');
   assert.match(room.cutscene.caption, /нашёл все 4 ключа/);

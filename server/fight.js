@@ -38,8 +38,9 @@ export function stepFight(fight, players, presses, g, dt, rand) {
   const ids = [fight.a, fight.b];
   for (const id of ids) {
     const f = fight.f[id];
-    const input = players.get(id).input;
-    const press = presses[id] ?? {};
+    const player = players.get(id);
+    const foe = fight.f[id === fight.a ? fight.b : fight.a];
+    const { input, press } = player.bot ? botControls(f, foe, g) : { input: player.input, press: presses[id] ?? {} };
     const grounded = f.y <= 0;
     const free = g >= f.stunUntil && !f.act;
 
@@ -119,6 +120,14 @@ export function stepFight(fight, players, presses, g, dt, rand) {
     out.push({ kind: 'hit', by: me, to: foe, move: f.act.kind, base, crit, combo });
   }
   return out;
+}
+
+function botControls(fighter, foe, g) {
+  const gap = foe.x - fighter.x;
+  const inRange = Math.abs(gap) <= MOVES.punch.range;
+  const punch = inRange && !fighter.act && g >= fighter.stunUntil && g >= (fighter.nextPunchAt ?? 0);
+  if (punch) fighter.nextPunchAt = g + 950;
+  return { input: { mx: inRange ? 0 : Math.sign(gap), my: 0, gd: false }, press: { punch } };
 }
 
 const COMBO_NAMES = { uppercut: 'Апперкот', flop: 'Плюх', tackle: 'Таран', whirl: 'Медвежий вихрь' };

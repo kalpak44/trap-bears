@@ -18,7 +18,7 @@ import {
 } from '../shared/constants.js';
 import { generateMaze, mirror, tileAt, zoneOf } from '../shared/maze.js';
 import { move, clampInput } from '../shared/physics.js';
-import { ITEMS, ZONE_LOADOUT, HUNT_LOADOUT, RESPAWN_LOADOUT, COUNTERS, KEYS_NEEDED, EMPTY_SHARE } from '../shared/items.js';
+import { ITEMS, COUNTERS, KEYS_NEEDED } from '../shared/items.js';
 import { defaultLook, sanitizeLook } from '../shared/looks.js';
 import { LINES, caption } from './lines.js';
 import { createFight, stepFight, fightView } from './fight.js';
@@ -37,8 +37,9 @@ const center = (t) => t + 0.5;
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
 export class Room {
-  constructor({ code, send, rand = Math.random, now = () => Date.now() }) {
+  constructor({ code, send, rand = Math.random, now = () => Date.now(), dev = false }) {
     this.code = code;
+    this.dev = dev;
     this.sendTo = send;
     this.rand = rand;
     this.now = now;
@@ -70,24 +71,30 @@ export class Room {
     } else {
       if (this.phase !== PHASE.LOBBY && this.phase !== PHASE.COUNTDOWN) return { error: 'Игра уже идёт' };
       if (this.players.size >= MAX_PLAYERS) return { error: 'Комната полная' };
-      const index = this.players.size;
-      p = {
-        id: `p${this.nextId++}`,
-        token,
-        name: cleanName(name, `Мишка ${index + 1}`),
-        look: defaultLook(index),
-        ready: false,
-        connected: true,
-        disconnectedAt: null,
-        slot: -1,
-        input: { mx: 0, my: 0, a: 0, b: 0, s: 0, bh: false, gd: false },
-      };
-      this.players.set(p.id, p);
+      p = this.addPlayer(token, name);
       if (this.phase === PHASE.COUNTDOWN) this.phase = PHASE.LOBBY;
     }
     this.emptySince = null;
     this.broadcastLobby();
     return { player: p };
+  }
+
+  addPlayer(token, name, bot = false) {
+    const index = this.players.size;
+    const p = {
+      id: `${bot ? 'bot' : 'p'}${this.nextId++}`,
+      token,
+      bot,
+      name: cleanName(name, `Мишка ${index + 1}`),
+      look: defaultLook(index),
+      ready: bot,
+      connected: true,
+      disconnectedAt: null,
+      slot: -1,
+      input: { mx: 0, my: 0, a: 0, b: 0, s: 0, bh: false, gd: false },
+    };
+    this.players.set(p.id, p);
+    return p;
   }
 
   // Sent once the caller has registered the player's socket, so a reconnecting bear
@@ -111,12 +118,12 @@ export class Room {
       p.disconnectedAt = this.now();
       p.input = { ...p.input, mx: 0, my: 0, bh: false };
     }
-    if (![...this.players.values()].some((x) => x.connected)) this.emptySince = this.now();
+    if (this.isEmpty()) this.emptySince = this.now();
     this.broadcastLobby();
   }
 
   isEmpty() {
-    return ![...this.players.values()].some((x) => x.connected);
+    return ![...this.players.values()].some((x) => x.connected && !x.bot);
   }
 
   // --- Client messages ---------------------------------------------------------------
@@ -170,7 +177,7 @@ export class Room {
 
   checkStart() {
     const list = [...this.players.values()];
-    const allReady = list.length >= MIN_PLAYERS && list.every((p) => p.ready && p.connected);
+    const allReady = list.length >= (this.dev ? 1 : MIN_PLAYERS) && list.every((p) => p.ready && p.connected);
     if (allReady && this.phase === PHASE.LOBBY) {
       this.phase = PHASE.COUNTDOWN;
       this.phaseEndsAt = this.g + phaseMs('countdown');
@@ -181,7 +188,7 @@ export class Room {
 
   backToLobby() {
     for (const [id, p] of this.players) {
-      if (!p.connected) this.players.delete(id);
+      if (!p.connected || p.bot) this.players.delete(id);
       else p.ready = false;
     }
     this.phase = PHASE.LOBBY;
@@ -198,6 +205,7 @@ export class Room {
   broadcastLobby() {
     const msg = {
       t: 'lobby',
+      dev: this.dev,
       code: this.code,
       phase: this.phase,
       g: this.g,
@@ -210,7 +218,7 @@ export class Room {
         connected: p.connected,
       })),
     };
-    for (const p of this.players.values()) this.sendTo(p.id, msg);
+    for (const p of this.players.values()) if (!p.bot) this.sendTo(p.id, msg);
   }
 
   inGame() {
@@ -222,6 +230,7 @@ export class Room {
   startGame() {
     const seed = Math.floor(this.rand() * 2 ** 31);
     this.maze = generateMaze(seed);
+    if (this.dev && this.players.size === 1) this.addPlayer(null, 'Тестовый мишка', true);
     const list = [...this.players.values()];
     const slots = SLOT_ORDER[list.length];
     list.forEach((p, i) => {
@@ -264,9 +273,7 @@ export class Room {
     // carries all four keys out of the exit.
     this.phase = PHASE.HUNT;
     this.phaseEndsAt = Infinity;
-    HUNT_LOADOUT.forEach((type, i) => this.placeMirrored(type, this.maze.huntSpots[i]));
-    this.respawn();
-    for (const p of list) this.sendStart(p);
+    for (const p of list) if (!p.bot) this.sendStart(p);
     this.event({ kind: 'phase', phase: this.phase });
   }
 
@@ -284,23 +291,15 @@ export class Room {
   placeFurniture() {
     this.furniture.clear();
     const spots = this.maze.furnitureSpots;
-    // One layout for every house and at most one thing per hideout: the key in one, a
-    // different item in each of some others, and the rest left empty.
-    const order = this.shuffle(spots.map((_, i) => i));
-    const keySlot = order[0];
-    const filled = order.slice(1, Math.max(2, Math.round(spots.length * (1 - EMPTY_SHARE))));
-    const kinds = this.shuffle([...new Set(ZONE_LOADOUT)]);
+    const keySlot = Math.floor(this.rand() * spots.length);
     for (let zone = 0; zone < 4; zone++) {
-      const pieces = spots.map((spot) => {
+      spots.forEach((spot, i) => {
         const m = mirror(spot.x, spot.y, zone, this.maze.size);
         const id = `f${this.nextId++}`;
         const wall = { x: zone & 1 ? -spot.wall.x : spot.wall.x, y: zone & 2 ? -spot.wall.y : spot.wall.y };
-        const piece = { id, kind: spot.kind, x: center(m.x), y: center(m.y), wall, zone, items: [], rig: null };
-        this.furniture.set(id, piece);
-        return piece;
+        const items = i === keySlot ? [{ type: 'key' }] : [];
+        this.furniture.set(id, { id, kind: spot.kind, x: center(m.x), y: center(m.y), wall, zone, items, rig: null, searched: false });
       });
-      filled.forEach((slot, i) => pieces[slot].items.push({ type: kinds[i % kinds.length] }));
-      pieces[keySlot].items.push({ type: 'key' });
     }
   }
 
@@ -350,6 +349,7 @@ export class Room {
       found.push(it.type);
       return false;
     });
+    f.searched = true;
     this.event({ kind: 'searched', id: p.id, f: f.id, found, private: p.id });
   }
 
@@ -373,17 +373,6 @@ export class Room {
       this.items.set(id, { id, type: 'key', x: p.x + Math.cos(a) * 0.2, y: p.y + Math.sin(a) * 0.2 });
     }
     p.keys = 0;
-  }
-
-  placeMirrored(type, spot) {
-    for (let zone = 0; zone < 4; zone++) {
-      const m = mirror(spot.x, spot.y, zone, this.maze.size);
-      const x = center(m.x);
-      const y = center(m.y);
-      if ([...this.items.values()].some((it) => it.x === x && it.y === y)) continue;
-      const id = `i${this.nextId++}`;
-      this.items.set(id, { id, type, x, y });
-    }
   }
 
   // --- Simulation --------------------------------------------------------------------
@@ -415,12 +404,6 @@ export class Room {
       return;
     }
 
-    if (!this.inGame()) {
-      this.flush();
-      return;
-    }
-    if (g >= this.nextRespawnAt) this.respawn();
-
     for (const p of this.players.values()) {
       if (!p.connected && p.alive && real - p.disconnectedAt > DISCONNECT_GRACE_MS) {
         this.endFightOf(p);
@@ -436,35 +419,6 @@ export class Room {
     for (const f of [...this.fights.values()]) this.stepFight(f, dt);
     this.checkWin();
     this.flush();
-  }
-
-  shuffle(list) {
-    const out = [...list];
-    for (let i = out.length - 1; i > 0; i--) {
-      const j = Math.floor(this.rand() * (i + 1));
-      [out[i], out[j]] = [out[j], out[i]];
-    }
-    return out;
-  }
-
-  // Every so often one empty hideout per house gets a new item: the same hideout and the same
-  // item in every house where it is empty, so searched rooms do not stay bare.
-  refill() {
-    const byZone = [0, 1, 2, 3].map((z) => [...this.furniture.values()].filter((f) => f.zone === z));
-    const empty = byZone[0].map((_, i) => i).filter((i) => byZone.some((pieces) => pieces[i]?.items.length === 0));
-    if (!empty.length) return;
-    const slot = empty[Math.floor(this.rand() * empty.length)];
-    const kinds = [...new Set(ZONE_LOADOUT)];
-    const type = kinds[Math.floor(this.rand() * kinds.length)];
-    for (const pieces of byZone) if (pieces[slot]?.items.length === 0) pieces[slot].items.push({ type });
-  }
-
-  respawn() {
-    this.refill();
-    const spot = this.maze.respawnSpots[Math.floor(this.rand() * this.maze.respawnSpots.length)];
-    const type = RESPAWN_LOADOUT[Math.floor(this.rand() * RESPAWN_LOADOUT.length)];
-    this.placeMirrored(type, spot);
-    this.nextRespawnAt = this.g + PICKUP.respawnMs;
   }
 
   stepPlayer(p, dt) {
@@ -557,7 +511,7 @@ export class Room {
       p.dir = Math.atan2(my, mx);
     }
 
-    // Two buttons outside a fight: A hides a trap in a hideout, B searches one.
+    // B (or the keyboard search shortcut) searches the nearest hideout.
     if (sPressed || bPressed) {
       this.startSearch(p);
       if (p.state === 'search') return;
@@ -945,7 +899,7 @@ export class Room {
       f.kind,
       f.x,
       f.y,
-      f.items.length === 0 && !f.rig,
+      f.searched && f.items.length === 0 && !f.rig,
       Boolean(f.rig && (spectator || f.rig.owner === me.id)),
       f.wall.x,
       f.wall.y,
@@ -956,7 +910,7 @@ export class Room {
     const events = this.events;
     this.events = [];
     if (!this.maze || this.phase === PHASE.LOBBY || this.phase === PHASE.COUNTDOWN) {
-      if (events.length) for (const p of this.players.values()) this.sendTo(p.id, { t: 'ev', list: events });
+      if (events.length) for (const p of this.players.values()) if (!p.bot) this.sendTo(p.id, { t: 'ev', list: events });
       return;
     }
     const g = this.g;
@@ -994,6 +948,7 @@ export class Room {
       winner: this.winner,
     };
     for (const p of this.players.values()) {
+      if (p.bot) continue;
       this.sendTo(p.id, {
         ...base,
         furniture: this.furnitureFor(p),

@@ -5,10 +5,11 @@ import { TICK_MS, EMPTY_ROOM_MS, MAX_PLAYERS } from '../shared/constants.js';
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 
 export class Rooms {
-  constructor({ send, now = () => Date.now(), rand = Math.random }) {
+  constructor({ send, now = () => Date.now(), rand = Math.random, dev = false }) {
     this.send = send;
     this.now = now;
     this.rand = rand;
+    this.dev = dev;
     this.rooms = new Map();
   }
 
@@ -17,7 +18,7 @@ export class Rooms {
     do {
       code = Array.from({ length: 4 }, () => ALPHABET[Math.floor(this.rand() * ALPHABET.length)]).join('');
     } while (this.rooms.has(code));
-    const room = new Room({ code, send: this.send, now: this.now, rand: this.rand });
+    const room = new Room({ code, send: this.send, now: this.now, rand: this.rand, dev: this.dev });
     this.rooms.set(code, room);
     return room;
   }

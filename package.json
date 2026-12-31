@@ -8,7 +8,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "dev": "concurrently -k \"node --watch server/index.js\" \"vite\"",
+    "dev": "concurrently -k \"node --watch server/index.js --dev\" \"vite\"",
     "build": "vite build",
     "start": "node server/index.js",
     "test": "node --test --experimental-test-coverage --test-coverage-include=\"shared/**\" --test-coverage-include=\"server/**\" --test-coverage-exclude=server/index.js --test-coverage-lines=85 --test-coverage-branches=75 \"test/**/*.test.js\"",

@@ -25,6 +25,7 @@ const MAX_MESSAGE_BYTES = 4096;
 
 const sockets = new Map();
 const rooms = new Rooms({
+  dev: process.argv.includes('--dev'),
   send(playerId, msg) {
     const ws = sockets.get(playerId);
     if (ws && ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
