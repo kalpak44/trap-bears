@@ -374,7 +374,20 @@ function soapModel() {
   return g;
 }
 
+function doorBatteryModel() {
+  const g = new THREE.Group();
+  mesh(B(0.29, 0.18, 0.15), '#33c692', 0, 0, 0, g);
+  mesh(B(0.055, 0.075, 0.08), '#e6eced', 0.165, 0, 0, g);
+  mesh(B(0.11, 0.08, 0.018), '#ffe85b', -0.035, 0, 0.08, g, { emissive: '#785508' });
+  const loop = new THREE.Mesh(new THREE.TorusGeometry(0.105, 0.019, 6, 14), mat('#3c2557'));
+  loop.position.set(-0.15, -0.045, 0.015);
+  loop.rotation.y = Math.PI / 3;
+  g.add(loop);
+  return g;
+}
+
 const ITEM_BUILDERS = {
+  doorBattery: doorBatteryModel,
   honeybucket: honeyBucketModel,
   honeyBonus: honeyBucketModel,
   soap: soapModel,

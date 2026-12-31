@@ -31,6 +31,7 @@ export const ITEMS = {
   compass: { kind: 'counter', label: 'Компас', icon: '🧭', hint: 'Зелье-путаница не запутает' },
   perfume: { kind: 'counter', label: 'Духи', icon: '🌸', hint: 'Перебьют любую вонючку' },
   carrot: { kind: 'instant', label: 'Морковка-турбо', icon: '🥕', hint: 'Бегаешь быстрее' },
+  doorBattery: { kind: 'trap', label: 'Батарейка с кабелем', icon: '🔋', hint: 'Нажми A рядом с дверью, чтобы поставить ловушку' },
   honeyBonus: { kind: 'trap', label: 'Ведро мёда', icon: '🍯', hint: 'Нажми A, чтобы разлить мёд на полу' },
   hintGlasses: { kind: 'instant', label: 'Очки', icon: '👓', hint: 'Дают одну подсказку на мини-карте' },
   key: { kind: 'key', label: 'Ключ', icon: '🔑', hint: 'Собери все 4 — и выход откроется' },

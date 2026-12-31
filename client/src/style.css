@@ -550,6 +550,8 @@ input {
 
 .inventory {
   display: flex;
+  align-items: flex-start;
+  gap: 4px;
 }
 .slot {
   display: flex;
@@ -560,7 +562,14 @@ input {
   border-radius: 10px;
   background: rgba(29, 20, 51, 0.8);
   padding: 2px 6px;
+  font: inherit;
   font-size: 15px;
+  color: var(--white);
+  pointer-events: auto;
+  cursor: pointer;
+}
+.slot[aria-pressed='true'] {
+  border-color: var(--yellow);
 }
 
 .buttons {

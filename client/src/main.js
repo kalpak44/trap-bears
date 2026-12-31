@@ -1,7 +1,7 @@
 import './style.css';
 import * as THREE from 'three';
-import { PHASE, PLAYER, PICKUP, TRAP, TICK_MS, TILE, FURNITURE_RULES } from '../../shared/constants.js';
-import { generateMaze, roomAt, THEMES } from '../../shared/maze.js';
+import { PHASE, PLAYER, PICKUP, TRAP, TICK_MS, TILE, FURNITURE_RULES, DOOR_SHOCK } from '../../shared/constants.js';
+import { generateMaze, nearestDoor, roomAt, THEMES } from '../../shared/maze.js';
 import { move } from '../../shared/physics.js';
 import { ITEMS, KEYS_NEEDED } from '../../shared/items.js';
 import { LOOK_OPTIONS, LOOK_SLOTS, randomLook } from '../../shared/looks.js';
@@ -27,6 +27,9 @@ const REASONS = { last: 'Остался последним!', exit: 'Первы�
 const SCENE_SFX = {
   glassesFound: 'pickup',
   honeyFound: 'pickup',
+  batteryFound: 'pickup',
+  batteryPlace: 'place_shocker',
+  batteryShock: 'zap',
   honeyPour: 'gulp',
   honeyStepped: 'splat',
   glassesEmpty: 'nope',
@@ -191,6 +194,17 @@ $('join').onclick = () => {
   net.hello(myName());
   net.send({ t: 'join', code });
 };
+const inventorySlots = [
+  { type: 'honeyBonus', button: $('honey-slot'), count: $('honey-count') },
+  { type: 'doorBattery', button: $('battery-slot'), count: $('battery-count') },
+];
+for (const { type, button } of inventorySlots) {
+  button.onclick = () => {
+    const slot = app.state?.inv.findIndex((item) => item.type === type) ?? -1;
+    if (slot >= 0) net.send({ t: 'select', slot });
+  };
+}
+
 $('rules-btn').onclick = () => $('rules').classList.remove('hidden');
 for (const b of document.querySelectorAll('.close-modal')) b.onclick = () => $('rules').classList.add('hidden');
 
@@ -524,8 +538,10 @@ function onEvent(e) {
       clearTimeout(app.cutLaughTimer);
       if (e.scene === 'honeyPour') app.cutLaughTimer = setTimeout(() => audio.voice(e.line, 0.7), Math.round(e.ms * 0.63));
       else if (e.scene === 'door' || e.scene === 'gates') audio.voice(e.caption);
-      else if (['glassesFound', 'glassesEmpty', 'honeyFound', 'honeyStepped'].includes(e.scene)) audio.voice(e.line);
-      else if (e.victim) setTimeout(() => audio.sfx(Math.random() < 0.5 ? 'rimshot' : 'wahwah'), Math.max(0, e.ms - 700));
+      else if (['glassesFound', 'glassesEmpty', 'honeyFound', 'honeyStepped', 'batteryFound', 'batteryShock'].includes(e.scene))
+        audio.voice(e.line);
+      else if (e.victim && e.scene !== 'batteryPlace')
+        setTimeout(() => audio.sfx(Math.random() < 0.5 ? 'rimshot' : 'wahwah'), Math.max(0, e.ms - 700));
       clearTimeout(app.cutTimer);
       app.cutTimer = setTimeout(() => {
         $('cutscene').classList.add('hidden');
@@ -537,7 +553,7 @@ function onEvent(e) {
       if (e.id === app.me) audio.sfx('dig');
       break;
     case 'searched':
-      if (e.found.includes('hintGlasses') || e.found.includes('honeyBonus')) break;
+      if (e.found.some((type) => ['hintGlasses', 'honeyBonus', 'doorBattery'].includes(type))) break;
       if (e.found.length) {
         audio.sfx('pickup');
         toast(`Нашёл: ${e.found.map((t) => ITEMS[t].icon).join(' ')}`);
@@ -605,6 +621,9 @@ function onEvent(e) {
         audio.sfx('block');
       }
       break;
+    case 'needdoor':
+      toast('Подойди к двери, чтобы поставить ловушку');
+      break;
     case 'needfurniture':
       toast('Ловушку можно спрятать только в мебель — подойди к ней');
       audio.sfx('nope');
@@ -643,9 +662,13 @@ function updateHud(s, me) {
   if (!me) return;
   // A pie in the face covers your own screen in cream until it drips away.
   $('pie').style.opacity = me.blind > 0 ? Math.min(1, me.blind / 1500) : 0;
-  const buckets = s.inv.filter((item) => item.type === 'honeyBonus').length;
-  $('honey-slot').classList.toggle('hidden', buckets === 0);
-  $('honey-count').textContent = `×${buckets}`;
+  const selected = s.inv[s.sel]?.type;
+  for (const { type, button, count } of inventorySlots) {
+    const quantity = s.inv.filter((item) => item.type === type).length;
+    button.classList.toggle('hidden', quantity === 0);
+    button.setAttribute('aria-pressed', String(type === selected));
+    count.textContent = `×${quantity}`;
+  }
   $('phase-name').textContent = PHASE_NAMES[s.phase] ?? '';
   // There is no clock any more; the banner shows how many keys you hold instead.
   $('phase-timer').textContent = s.phase === PHASE.OVER ? '' : `🔑 ${me.keys ?? 0}/${KEYS_NEEDED}`;
@@ -661,9 +684,10 @@ function updateHud(s, me) {
   const nearPiece =
     app.pred && me.alive && me.state === 'free' && !app.fight ? world.nearestFurniture(app.pred, FURNITURE_RULES.reach) : null;
   const placeTrap = $('btn-a');
-  placeTrap.disabled = !app.fight && (!buckets || !me.alive || me.state !== 'free' || s.frozen || s.phase === PHASE.OVER);
+  const needsDoor = selected === 'doorBattery' && (!app.maze || !app.pred || !nearestDoor(app.maze, app.pred, DOOR_SHOCK.reach));
+  placeTrap.disabled = !app.fight && (!selected || needsDoor || !me.alive || me.state !== 'free' || s.frozen || s.phase === PHASE.OVER);
   placeTrap.classList.toggle('ready', !app.fight && !placeTrap.disabled);
-  $('a-label').textContent = app.fight ? 'удар' : 'поставить ловушку';
+  $('a-label').textContent = app.fight ? 'удар' : needsDoor ? 'к двери' : 'поставить ловушку';
   $('b-label').textContent = app.fight ? 'пинок' : 'обыскать';
   $('btn-b').classList.toggle('dim', !app.fight && !nearPiece);
 }

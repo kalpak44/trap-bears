@@ -12,6 +12,7 @@ import {
   DOOR_CUTSCENE_MS,
   FIGHT,
   HONEY_TRAP,
+  DOOR_SHOCK,
   PLAYER,
   DISCONNECT_GRACE_MS,
 } from '../shared/constants.js';
@@ -60,7 +61,7 @@ test('the game needs two ready bears and starts after a countdown', () => {
   assert.equal(room.join('token-new-xxxxx', 'Nope').error, 'Игра уже идёт');
 });
 
-test('a round hides one key per house, two pairs of glasses and four honey buckets', () => {
+test('a round hides one key per house, two pairs of glasses, four honey buckets and four batteries', () => {
   const { room, start, advance, p } = setup(2);
   start();
   assert.deepEqual([p(0).slot, p(1).slot], [0, 3]);
@@ -78,6 +79,10 @@ test('a round hides one key per house, two pairs of glasses and four honey bucke
   assert.equal(keySlots.size, KEYS_NEEDED);
   const loot = [...room.furniture.values()].flatMap((f) => f.items.map((item) => item.type));
   assert.deepEqual(loot.filter((type) => type !== 'key').sort(), [
+    'doorBattery',
+    'doorBattery',
+    'doorBattery',
+    'doorBattery',
     'hintGlasses',
     'hintGlasses',
     'honeyBonus',
@@ -217,6 +222,104 @@ test('a bear beside a wall can leave its own honey puddle, then trigger it by st
   assert.equal(room.honeyPuddles.size, 0);
   assert.equal(room.cutscene.victim, bear.id);
   assert.equal(bear.stickyUntil - room.g, HONEY_TRAP.slowMs);
+});
+
+test('a battery needs a door, arms once and can shock the bear who installed it', () => {
+  const { room, start, advance, p, sent } = setup(2);
+  start();
+  const bear = p(0);
+  bear.inv = [
+    { type: 'honeyBonus', uses: 1 },
+    { type: 'doorBattery', uses: 1 },
+  ];
+  room.handle(bear.id, { t: 'select', slot: 1 });
+  room.handle(bear.id, { t: 'input', a: 1 });
+  advance(50);
+  assert.equal(bear.inv.length, 2);
+  assert.equal(room.doorRigs.size, 0);
+  assert.ok(sent.findLast(({ id, msg }) => id === bear.id && msg.t === 'state').msg.ev.some((e) => e.kind === 'needdoor'));
+
+  const [door] = room.maze.doors;
+  const normal = door.across === 'x' ? 'y' : 'x';
+  bear.x = door.x + 0.5;
+  bear.y = door.y + 0.5;
+  bear[normal] -= 0.65;
+  room.handle(bear.id, { t: 'input', a: 2 });
+  advance(50);
+  assert.equal(bear.state, 'rigDoor');
+  assert.deepEqual(bear.inv, [{ type: 'honeyBonus', uses: 1 }]);
+  assert.equal(room.cutscene, null);
+  const placementViewers = sent
+    .filter(({ msg }) => msg.t === 'state' && msg.ev.some((e) => e.scene === 'batteryPlace'))
+    .map(({ id }) => id);
+  assert.deepEqual(placementViewers, [bear.id]);
+  advance(DOOR_SHOCK.installMs);
+  assert.equal(bear.state, 'free');
+  assert.equal(room.doorRigs.size, 1);
+  assert.deepEqual(sent.findLast(({ id, msg }) => id === bear.id && msg.t === 'state').msg.doorRigs, [[door.x, door.y, 'doorBattery']]);
+  assert.deepEqual(sent.findLast(({ id, msg }) => id === p(1).id && msg.t === 'state').msg.doorRigs, []);
+
+  room.handle(bear.id, { t: 'input', mx: normal === 'x' ? 1 : 0, my: normal === 'y' ? 1 : 0, a: 2 });
+  advance(150);
+  assert.equal(room.doorRigs.size, 1);
+  assert.equal(bear.state, 'free');
+  advance(50);
+  assert.equal(room.doorRigs.size, 0);
+  assert.equal(room.cutscene.kind, 'batteryShock');
+  assert.equal(room.cutscene.victim, bear.id);
+  assert.equal(bear.state, 'frozen');
+  assert.equal(bear.shockUntil - room.g, 60_000);
+  assert.equal(bear.inv[0].type, 'honeyBonus');
+  assert.ok(![...room.items.values()].some((item) => item.type === 'doorBattery'));
+  const reactionViewers = sent.filter(({ msg }) => msg.t === 'state' && msg.ev.some((e) => e.scene === 'batteryShock')).map(({ id }) => id);
+  assert.deepEqual(reactionViewers, [bear.id, p(1).id]);
+});
+
+test('other bears that touch an electrified skeleton freeze only until its countdown ends', () => {
+  const { room, start, advance, p, sent } = setup(3);
+  start();
+  const [owner, victim, other] = [p(0), p(1), p(2)];
+  const [door] = room.maze.doors;
+  const normal = door.across === 'x' ? 'y' : 'x';
+  const at = { x: door.x + 0.5, y: door.y + 0.5 };
+  owner.inv = [{ type: 'doorBattery', uses: 1 }];
+  Object.assign(owner, at);
+  owner[normal] -= 0.65;
+  room.handle(owner.id, { t: 'input', a: 1 });
+  advance(DOOR_SHOCK.installMs + 50);
+  owner.x = 2.5;
+  owner.y = 2.5;
+  Object.assign(victim, at);
+  victim[normal] += 0.1;
+  room.handle(victim.id, { t: 'input', mx: normal === 'x' ? -1 : 0, my: normal === 'y' ? -1 : 0 });
+  advance(50);
+  const until = victim.shockUntil;
+  assert.equal(until - room.g, 60_000);
+  assert.equal(room.cutscene.victim, victim.id);
+  advance(room.cutscene.ms + 850);
+
+  Object.assign(other, { x: victim.x, y: victim.y });
+  other[normal] += 0.75;
+  room.handle(other.id, { t: 'input', mx: normal === 'x' ? -1 : 0, my: normal === 'y' ? -1 : 0 });
+  advance(100);
+  assert.equal(other.state, 'frozen');
+  assert.equal(other.stateUntil, until);
+  assert.ok(other.stateUntil - room.g < 60_000);
+  assert.equal(room.cutscene.victim, other.id);
+  const state = sent.findLast(({ msg }) => msg.t === 'state').msg;
+  assert.deepEqual(
+    state.players.map((player) => player.electrified),
+    [false, true, true],
+  );
+
+  advance(room.cutscene.ms + 50);
+  room.handle(victim.id, { t: 'input', mx: 0, my: 0 });
+  room.handle(other.id, { t: 'input', mx: 0, my: 0 });
+  advance(until - room.g);
+  assert.equal(victim.state, 'free');
+  assert.equal(other.state, 'free');
+  const thawed = sent.findLast(({ msg }) => msg.t === 'state').msg;
+  assert.ok(thawed.players.every((player) => !player.electrified));
 });
 
 test('finding glasses after all four keys are held plays the empty map cutscene without granting a hint', () => {

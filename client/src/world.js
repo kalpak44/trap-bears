@@ -723,7 +723,7 @@ export class World {
       bucket.position.y = 1.4;
       props.add(bucket);
       props.userData.bucket = bucket;
-    } else if (c.scene === 'shocker') {
+    } else if (c.scene === 'shocker' || c.scene === 'batteryShock') {
       // Lightning bolts crackle round the bear while it flashes and its fur stands on end.
       const bolts = new THREE.Group();
       for (let i = 0; i < 5; i++) {
@@ -767,8 +767,14 @@ export class World {
         props.userData.stream = stream;
         puddle.scale.set(0.001, 1, 0.001);
       }
-    } else if (c.scene === 'glassesFound' || c.scene === 'honeyFound') {
-      const item = buildItem(c.scene === 'glassesFound' ? 'goggles' : 'honeyBonus').userData.model;
+    } else if (c.scene === 'batteryPlace') {
+      const battery = buildItem('doorBattery').userData.model;
+      battery.scale.setScalar(1.7);
+      props.add(battery);
+      props.userData.battery = battery;
+    } else if (['glassesFound', 'honeyFound', 'batteryFound'].includes(c.scene)) {
+      const type = c.scene === 'glassesFound' ? 'goggles' : c.scene === 'batteryFound' ? 'doorBattery' : 'honeyBonus';
+      const item = buildItem(type).userData.model;
       item.scale.setScalar(1.7);
       props.add(item);
       props.userData.reward = item;
@@ -963,7 +969,8 @@ export class World {
           if (v) v.shell.visible = false;
         }
         break;
-      case 'shocker': {
+      case 'shocker':
+      case 'batteryShock': {
         const flick = Math.floor(time * 20) % 2 === 0;
         c.props.userData.bolts.visible = flick;
         // Cartoon X-ray: the skeleton flashes through every other frame.
@@ -974,7 +981,8 @@ export class World {
         o.mode = 'panic';
         o.spin = Math.sin(time * 70) * 0.2;
         o.scale = flick ? 1.12 : 1;
-        if (v) v.bear.traverse((m) => m.isMesh && m.material?.emissive && m.material.emissive.set(flick ? '#5fd8ff' : '#000000'));
+        if (v && c.scene === 'shocker')
+          v.bear.traverse((m) => m.isMesh && m.material?.emissive && m.material.emissive.set(flick ? '#5fd8ff' : '#000000'));
         break;
       }
       case 'swatter': {
@@ -1002,6 +1010,23 @@ export class World {
         }
         if (c.props.userData.vacuum) c.props.userData.vacuum.rotation.z = Math.sin(time * 40) * 0.05;
         else o.mode = 'dance';
+        break;
+      }
+      case 'batteryPlace': {
+        const fromX = c.door.x - c.at.x;
+        const fromY = c.door.y - c.at.y;
+        const direction = Math.atan2(fromY, fromX);
+        const progress = 0.28 + 0.65 * ease((t - 0.23) / 0.46);
+        const battery = c.props.userData.battery;
+        battery.position.set(fromX * progress, 0.42 + ease(t / 0.65) * 0.48, fromY * progress);
+        battery.rotation.y = Math.PI / 2 - direction;
+        battery.rotation.z = Math.sin(t * Math.PI * 4) * (1 - progress);
+        o.mode = t > 0.7 ? 'flex' : 'dig';
+        if (v) o.spin = v.dir - direction;
+        if (t > 0.65 && !c.popped.has('installed')) {
+          c.popped.add('installed');
+          this.burst(c.door.x, c.door.y, 'sparks', 1);
+        }
         break;
       }
       case 'honeyPour': {
@@ -1038,7 +1063,8 @@ export class World {
         break;
       }
       case 'glassesFound':
-      case 'honeyFound': {
+      case 'honeyFound':
+      case 'batteryFound': {
         const item = c.props.userData.reward;
         item.position.y = 1.25 + 0.12 * Math.sin(t * Math.PI * 2);
         item.rotation.set(-0.15, t * Math.PI * 2, 0);
@@ -1143,7 +1169,17 @@ export class World {
       p.bees.visible = s.state === 'honey' || Boolean(o && c?.scene === 'honey');
       p.net.visible = s.state === 'net' && !o;
       p.dust.visible = Boolean(p.inFight) && !c;
-      p.bear.visible = !p.dust.visible;
+      if (s.electrified && !p.bones) {
+        p.bones = skeleton();
+        p.bones.scale.setScalar(BEAR_SCALE);
+        p.g.add(p.bones);
+      }
+      const showBones = s.electrified && c?.victim !== p;
+      if (p.bones) {
+        p.bones.visible = showBones;
+        p.bones.rotation.y = Math.PI / 2 - p.dir;
+      }
+      p.bear.visible = !p.dust.visible && !showBones;
       p.shell.visible = s.state === 'bubble' || Boolean(o && c?.scene === 'bubble');
       p.cream.visible = s.blind > 0;
       p.confused.visible = s.conf || Boolean(o && c?.scene === 'potion');
@@ -1196,6 +1232,7 @@ export class World {
       if (s.state === 'skate') mode = 'skate';
       if (s.state === 'honeybucket') mode = 'eww';
       if (s.state === 'pourHoney') mode = 'pour';
+      if (s.state === 'rigDoor') mode = 'dig';
       if (o) ({ y, mode, spin, scaleY, scale } = o);
       const flip = o?.flip ?? 0;
       const roll = o?.roll ?? 0;
@@ -1289,7 +1326,18 @@ export class World {
     } else if (c?.at) {
       target = new THREE.Vector3(c.at.x, 0, c.at.y);
       if (c.scene === 'door') offset = new THREE.Vector3(0, 4.2 - Math.min(1, (now - c.start) / c.ms) * 1.2, 3.4);
-      else if (['glassesFound', 'glassesEmpty', 'honeyFound', 'honeyPour', 'honeyStepped'].includes(c.scene)) {
+      else if (
+        [
+          'glassesFound',
+          'glassesEmpty',
+          'honeyFound',
+          'honeyPour',
+          'honeyStepped',
+          'batteryFound',
+          'batteryPlace',
+          'batteryShock',
+        ].includes(c.scene)
+      ) {
         target.y = CAM_LOOK_Y;
         offset = this.chaseOffset(c.at);
       } else offset = CLOSE;
@@ -1661,6 +1709,8 @@ const SCENE_WORDS = {
   ],
   glassesFound: [[0.36, 'УРА!']],
   honeyFound: [[0.32, 'МЁД!']],
+  batteryPlace: [[0.7, 'ЩЁЛК!']],
+  batteryShock: [[0.08, 'БЗЗЗТ!']],
   honeyPour: [[0.66, 'ХИ-ХИ-ХИ!']],
   honeyStepped: [[0.16, 'ЧВАК!']],
   glassesEmpty: [[0.47, 'ПУСТО!']],

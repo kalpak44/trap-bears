@@ -55,6 +55,10 @@
           Четыре ведра мёда спрятаны по всей карте. Найди ведро и нажми <b>A</b>, чтобы вылить мёд на пол. Любой, кто наступит в лужу, будет
           ходить медленнее 30 секунд и оставлять липкие следы.
         </p>
+        <p>
+          Четыре батарейки с кабелем спрятаны в тайниках. Выбери батарейку в инвентаре и нажми <b>A</b> у двери. Первый, кто пройдёт через
+          неё, на 60 секунд превратится в скелет. Прикосновение к скелету тоже замораживает.
+        </p>
         <p>Побеждает тот, кто первым набрал 5 очков или ведёт по очкам к концу поединка. Проигравший замирает на 30 секунд.</p>
         <p>
           В драке нажми B с движением к сопернику для тарана, а с движением от него для отскока. ↓+A — апперкот, A в прыжке — плюх, A A A —
@@ -92,7 +96,12 @@
     <section id="hud" class="hidden">
       <div class="hud-top">
         <div id="inventory" class="inventory" aria-label="Инвентарь">
-          <div id="honey-slot" class="slot hidden" aria-label="Вёдра мёда"><span aria-hidden="true">🍯</span><b id="honey-count"></b></div>
+          <button type="button" id="honey-slot" class="slot hidden" aria-label="Выбрать ведро мёда" aria-pressed="false">
+            <span aria-hidden="true">🍯</span><b id="honey-count"></b>
+          </button>
+          <button type="button" id="battery-slot" class="slot hidden" aria-label="Выбрать батарейку с кабелем" aria-pressed="false">
+            <span aria-hidden="true">🔋</span><b id="battery-count"></b>
+          </button>
         </div>
         <div class="phase">
           <span id="phase-name"></span>

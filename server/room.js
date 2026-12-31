@@ -4,6 +4,7 @@ import {
   PLAYER,
   TRAP,
   HONEY_TRAP,
+  DOOR_SHOCK,
   FIGHT,
   PICKUP,
   TILE,
@@ -17,7 +18,7 @@ import {
   DOOR_CUTSCENE_MS,
   DISCONNECT_GRACE_MS,
 } from '../shared/constants.js';
-import { generateMaze, mirror, tileAt, zoneOf } from '../shared/maze.js';
+import { generateMaze, mirror, nearestDoor, tileAt, zoneOf } from '../shared/maze.js';
 import { move, clampInput } from '../shared/physics.js';
 import { ITEMS, COUNTERS, KEYS_NEEDED } from '../shared/items.js';
 import { defaultLook, sanitizeLook } from '../shared/looks.js';
@@ -26,7 +27,7 @@ import { createFight, stepFight, fightView } from './fight.js';
 
 // Two players face each other across a neutral zone; three or four fill zones in order.
 const SLOT_ORDER = { 2: [0, 3], 3: [0, 1, 2], 4: [0, 1, 2, 3] };
-const HIDEOUT_BONUSES = { hintGlasses: 2, honeyBonus: 4 };
+const HIDEOUT_BONUSES = { hintGlasses: 2, honeyBonus: 4, doorBattery: 4 };
 
 // Shortens every phase for local testing; production leaves it unset.
 const PHASE_SCALE = Number(process.env.PHASE_SCALE ?? 1) || 1;
@@ -53,6 +54,7 @@ export class Room {
     this.maze = null;
     this.items = new Map();
     this.honeyPuddles = new Map();
+    this.doorRigs = new Map();
     this.furniture = new Map();
     this.fights = new Map();
     this.cutscene = null;
@@ -198,6 +200,7 @@ export class Room {
     this.maze = null;
     this.items.clear();
     this.honeyPuddles.clear();
+    this.doorRigs.clear();
     this.furniture.clear();
     this.fights.clear();
     this.cutscene = null;
@@ -254,6 +257,7 @@ export class Room {
         wetUntil: 0,
         stinkUntil: 0,
         stickyUntil: 0,
+        shockUntil: 0,
         skate: null,
         flight: null,
         immuneUntil: 0,
@@ -272,6 +276,7 @@ export class Room {
     });
     this.items.clear();
     this.honeyPuddles.clear();
+    this.doorRigs.clear();
     this.fights.clear();
     this.placeFurniture();
     // One open phase from the first second, with no clock: the round ends only when a bear
@@ -358,12 +363,13 @@ export class Room {
         if (it.type === 'carrot') p.speedUntil = this.g + PICKUP.speedMs;
       } else if (p.inv.length < PLAYER.inventory) {
         p.inv.push({ type: it.type, uses: def.uses ?? 1 });
-        if (it.type === 'honeyBonus') {
+        if (it.type === 'honeyBonus' || it.type === 'doorBattery') {
+          const battery = it.type === 'doorBattery';
           this.queueScene({
-            kind: 'honeyFound',
+            kind: battery ? 'batteryFound' : 'honeyFound',
             victim: p.id,
             at: { x: p.x, y: p.y },
-            caption: `${p.name} нашёл ведро мёда!`,
+            caption: battery ? `${p.name} нашёл батарейку с кабелем!` : `${p.name} нашёл ведро мёда!`,
             line: 'Ура, у меня всё есть!',
             ms: 1750,
           });
@@ -540,6 +546,7 @@ export class Room {
     const flip = g < p.confusedUntil ? -1 : 1;
     const mx = p.input.mx * flip;
     const my = p.input.my * flip;
+    const from = { x: p.x, y: p.y };
     if (mx || my) {
       const step = (speed * dt) / 1000;
       const r = move(this.maze, p, mx * step, my * step, PLAYER.radius, this.phase);
@@ -548,7 +555,7 @@ export class Room {
       p.dir = Math.atan2(my, mx);
     }
 
-    if (this.stepInHoney(p)) return;
+    if (this.stepIntoShock(p, from) || this.stepInHoney(p)) return;
 
     // B (or the keyboard search shortcut) searches the nearest hideout.
     if (sPressed || bPressed) {
@@ -557,7 +564,7 @@ export class Room {
     }
     if (aPressed) {
       this.useItem(p);
-      if (p.state === 'pourHoney') return;
+      if (p.state === 'pourHoney' || p.state === 'rigDoor') return;
     }
     this.pickUp(p);
 
@@ -572,13 +579,16 @@ export class Room {
   }
 
   useItem(p) {
-    const bucket = p.inv.findIndex((item) => item.type === 'honeyBonus');
-    if (bucket >= 0) {
-      this.pourHoney(p, bucket);
-      return;
-    }
     const held = p.inv[p.sel];
     if (!held) return;
+    if (held.type === 'doorBattery') {
+      this.rigDoor(p);
+      return;
+    }
+    if (held.type === 'honeyBonus') {
+      this.pourHoney(p, p.sel);
+      return;
+    }
     const def = ITEMS[held.type];
     if (def.kind !== 'trap') {
       this.event({ kind: 'hint', id: p.id, item: held.type, private: p.id });
@@ -596,6 +606,73 @@ export class Room {
     piece.rig = { type: held.type === 'shovel' ? 'pit' : held.type, owner: p.id };
     this.consume(p, p.sel);
     this.event({ kind: 'placed', id: p.id, item: held.type, x: piece.x, y: piece.y, furniture: true });
+  }
+
+  rigDoor(p) {
+    const door = nearestDoor(this.maze, p, DOOR_SHOCK.reach);
+    if (!door) {
+      this.event({ kind: 'needdoor', private: p.id });
+      return;
+    }
+    const key = `${door.x},${door.y}`;
+    if (this.doorRigs.has(key)) {
+      this.event({ kind: 'occupied', private: p.id });
+      return;
+    }
+
+    p.state = 'rigDoor';
+    p.stateUntil = this.g + DOOR_SHOCK.installMs;
+    this.doorRigs.set(key, { door, owner: p.id, armedAt: p.stateUntil });
+    this.consume(p, p.sel);
+    this.event({
+      kind: 'cutscene',
+      scene: 'batteryPlace',
+      victim: p.id,
+      private: p.id,
+      at: { x: p.x, y: p.y },
+      door: { x: center(door.x), y: center(door.y), across: door.across },
+      caption: 'Ловушка на двери!',
+      ms: DOOR_SHOCK.installMs,
+    });
+  }
+
+  stepIntoShock(p, from) {
+    for (const other of this.players.values()) {
+      if (other !== p && other.alive && other.shockUntil > this.g && dist(p, other) <= PLAYER.radius * 2) {
+        this.shockBear(p, other.shockUntil, other);
+        return true;
+      }
+    }
+    for (const [key, { door, armedAt }] of this.doorRigs) {
+      if (armedAt > this.g) continue;
+      const axis = door.across === 'x' ? 'y' : 'x';
+      const delta = p[axis] - from[axis];
+      if (!delta) continue;
+      const crossing = (center(door[axis]) - from[axis]) / delta;
+      if (crossing < 0 || crossing > 1) continue;
+      const across = door.across;
+      const offset = from[across] + (p[across] - from[across]) * crossing - center(door[across]);
+      if (Math.abs(offset) > 0.5) continue;
+
+      this.doorRigs.delete(key);
+      this.shockBear(p, this.g + DOOR_SHOCK.freezeMs);
+      return true;
+    }
+    return false;
+  }
+
+  shockBear(p, until, source) {
+    p.state = 'frozen';
+    p.stateUntil = until;
+    p.shockUntil = until;
+    this.queueScene({
+      kind: 'batteryShock',
+      victim: p.id,
+      at: { x: p.x, y: p.y },
+      caption: source ? `${p.name} коснулся скелета!` : `${p.name} попал под разряд!`,
+      line: 'Ай, щекотно!',
+      ms: 1750,
+    });
   }
 
   pourHoney(p, bucket) {
@@ -1011,6 +1088,7 @@ export class Room {
       wet: g < p.wetUntil,
       stink: g < p.stinkUntil,
       sticky: g < p.stickyUntil,
+      electrified: g < p.shockUntil,
       hop: p.state === 'spring' ? Math.min(1, (g - p.flight.t0) / TRAP.spring.flightMs) : 0,
       keys: p.keys,
       conn: p.connected,
@@ -1038,6 +1116,9 @@ export class Room {
       if (p.bot) continue;
       this.sendTo(p.id, {
         ...base,
+        doorRigs: [...this.doorRigs.values()]
+          .filter((rig) => rig.armedAt <= g && rig.owner === p.id)
+          .map(({ door }) => [door.x, door.y, 'doorBattery']),
         furniture: this.furnitureFor(p),
         keyHints:
           p.hintTargets.length && p.alive && this.inGame()

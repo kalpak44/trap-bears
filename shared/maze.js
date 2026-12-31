@@ -212,6 +212,19 @@ export function roomAt(maze, x, y) {
   return maze.rooms.find((r) => qx >= r.x0 && qx <= r.x1 && qy >= r.y0 && qy <= r.y1) ?? null;
 }
 
+export function nearestDoor(maze, at, reach) {
+  let nearest = null;
+  let best = reach;
+  for (const door of maze.doors) {
+    const distance = Math.hypot(door.x + 0.5 - at.x, door.y + 0.5 - at.y);
+    if (distance <= reach && (nearest === null || distance < best)) {
+      nearest = door;
+      best = distance;
+    }
+  }
+  return nearest;
+}
+
 export function tileAt(maze, x, y) {
   if (x < 0 || y < 0 || x >= maze.size || y >= maze.size) return TILE.WALL;
   return maze.tiles[y * maze.size + x];

@@ -15,6 +15,10 @@ Press A with a bucket in your inventory to pour a honey trap on the floor. The p
 Everyone sees the first bear to step in the puddle react, even if it is the placer. That bear walks
 more slowly and leaves sticky footprints for 30 seconds.
 
+Four batteries with cables can also be found. Select one in the inventory and press A at a door. The
+first bear to pass through triggers the trap once and turns into a frozen skeleton for 60 seconds.
+Any bear that touches a skeleton freezes until the same countdown ends.
+
 Fights last up to 45 seconds. The first bear to score five points wins, or the higher score wins at the
 end of the timer. The loser freezes for 30 seconds with stars and a countdown above their head.
 The stick walks, jumps and crouches, A punches, B kicks and 🛡 blocks. Combos include ↓+A for an uppercut, A in the air for a belly flop,
